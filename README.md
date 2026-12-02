@@ -79,13 +79,19 @@ For a roll measured in metres, such as the orange electrical warning tape,
 tick Roll on the item under Edit items and give its sizes:
 
 - Core diameter: across the cardboard tube, in mm.
-- Thickness of the film in mm, or leave it empty and give a full roll's
-  length on the label (m) and its diameter when full (mm). The page works
-  the thickness out from those, which is more reliable than measuring a film
-  about 0.1 mm thick.
+- Thickness of the film in mm.
+- Across the roll now: today's measurement across the roll, in mm.
 
-The row then shows about how many metres are left. To update it, measure
-across the roll in mm and tap Work out metres. The material is a ring, so
+Save and work out metres saves the sizes and the metres left in one go.
+If the thickness is unknown, leave it empty and open Don't know the
+thickness?: give a new, unused roll's length on the label (m) and how wide
+it was when new (mm). That works the thickness out more reliably than
+measuring a film about 0.1 mm thick. Those two fields are not today's
+measurement.
+
+The row then shows about how many metres are left. To update it later,
+measure across the roll in mm and tap Work out metres. The material is a
+ring, so
 
     metres = pi x (outer^2 - core^2) / (4 x thickness) / 1000   (sizes in mm)
 
