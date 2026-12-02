@@ -125,6 +125,18 @@ input:focus { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
   .item.has-photo { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 10px 12px; }
   .item.has-photo .stepper { grid-column: 1 / -1; justify-self: end; }
 }
+/* Category icons are drawn on white, so they sit on a white tile like a photo thumb. */
+.ico { flex: none; width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 3px; background: #fff; object-fit: contain; }
+.ico.todo { display: grid; place-items: center; background: var(--sand); border: 1.5px dashed var(--line-hard); color: var(--ink-soft); font: 600 16px/1 var(--font-ui); }
+.minis { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.minis .ico { width: 24px; height: 24px; font-size: 11px; }
+.todo-list { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.todo-list li { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border: 1px solid var(--line); background: #fff; font: 400 13px/1 var(--font-ui); }
+.todo-list .ico { width: 28px; height: 28px; font-size: 12px; }
+.edit-row .catfield { grid-column: 1 / -1; }
+.edit-row .catfield input { flex: 1; }
+.art { display: block; width: min(200px, 60%); height: auto; margin: 0 auto 10px; }
+.label-img { display: block; width: 100%; height: auto; border: 1px solid var(--line-hard); background: #fff; -webkit-touch-callout: default; }
 .vh { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip-path: inset(50%); }
 label.btn { display: inline-block; cursor: pointer; }
 .edit-row .photo-row { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -163,6 +175,7 @@ select { width: 100%; min-width: 0; padding: 11px 12px; border: 1px solid var(--
 </div>
 <div id="status" aria-live="polite"></div>
 <div id="lightbox" hidden><img alt=""><p></p></div>
+<datalist id="catlist"></datalist>
 
 <script>
 const REPO = window.STOCK_REPO || '';
@@ -175,7 +188,7 @@ const app = document.getElementById('app');
 const syncEl = document.getElementById('sync');
 const statusEl = document.getElementById('status');
 const S = {
-  boxes: new Map(), items: new Map(), kits: new Map(), loaded: false, lastWrite: 0,
+  boxes: new Map(), items: new Map(), kits: new Map(), cats: new Map(), loaded: false, lastWrite: 0,
   kitView: null, counting: false, lastTake: null,
   offline: false, badKey: false, editing: false, armed: null, view: null,
 };
@@ -287,6 +300,7 @@ function applyState(state) {
   S.boxes = new Map(state.boxes.map(b => [b.id, b]));
   S.items = new Map(state.items.map(i => [i.id, i]));
   S.kits = new Map(state.kits.map(k => [k.id, k]));
+  S.cats = new Map(state.cats.map(c => [c.id, c]));
   S.loaded = true;
   S.offline = false;
 }
@@ -404,9 +418,19 @@ async function addItem(boxId, form) {
   const el = form.elements;
   const name = el.itemName.value.trim();
   if (!name) return;
-  const ok = await act({ op: 'addItem', box: boxId, name, unit: el.itemUnit.value.trim(), newId: 'i' + rid(),
+  const cat = el.itemCat.value.trim();
+  const known = new Set(S.cats.keys());
+  const ok = await act({ op: 'addItem', box: boxId, name, unit: el.itemUnit.value.trim(), newId: 'i' + rid(), cat,
     qty: Math.max(0, Math.floor(num(el.itemQty.value))), min: el.itemMin.value.trim() === '' ? '' : Math.max(0, Math.floor(num(el.itemMin.value))) }, 'Item not added');
-  if (ok) { form.reset(); const f = document.getElementById('itemName'); if (f) f.focus(); }
+  if (!ok) return;
+  // The form is rebuilt by now; keep the category for the next item, which is usually the same.
+  const f = document.getElementById('itemName');
+  const c = document.getElementById('itemCat');
+  if (f) { f.value = ''; f.focus(); }
+  if (c) c.value = cat;
+  for (const id of ['itemUnit', 'itemQty', 'itemMin']) { const x = document.getElementById(id); if (x) x.value = ''; }
+  const added = [...S.cats.keys()].find(k => !known.has(k));
+  if (added) say(catName(added) + ' has no icon yet. It is listed under Icons to make on All boxes.', 9000);
 }
 
 function arm(key) {
@@ -546,6 +570,150 @@ async function removePhoto(id) {
   await act({ op: 'setPhoto', id, photo: null }, 'Photo not removed');
 }
 
+// ---------- categories ----------
+
+// Built-in categories have an icon in assets/cats/. A typed category with no
+// icon is recorded in stock.json with needsIcon and shows its first letter.
+// Once its icon is pushed to assets/cats/<key>.png, the first phone that loads
+// it clears needsIcon, so the "Icons to make" list empties by itself.
+const CATS = BoxStore.CATS;
+const catSrc = key => 'assets/cats/' + key + '.png';
+const catName = key => CATS[key] || S.cats.get(key)?.name || key;
+const iconState = new Map();
+const iconMarked = new Set();
+
+function probeIcon(key) {
+  if (CATS[key] || iconState.has(key)) return;
+  iconState.set(key, 'loading');
+  const im = new Image();
+  im.onload = () => { iconState.set(key, 'ok'); markIcon(key); refresh(); };
+  im.onerror = () => { iconState.set(key, 'missing'); };
+  im.src = catSrc(key);
+}
+
+async function markIcon(key) {
+  const c = S.cats.get(key);
+  if (!c || !c.needsIcon || !canEdit() || iconMarked.has(key)) return;
+  if (acting || draining) { setTimeout(() => markIcon(key), 3000); return; }
+  iconMarked.add(key);
+  acting = true;
+  try {
+    const res = await BoxStore.commit(io, [{ op: 'catIcon', id: key, rid: rid(), at: now() }]);
+    S.lastWrite = Date.now();
+    applyState(res.state);
+  } catch { iconMarked.delete(key); }
+  finally { acting = false; refresh(); }
+}
+
+function catIcon(key, cls = 'ico') {
+  key = key || 'general';
+  const name = catName(key);
+  if (CATS[key] || iconState.get(key) === 'ok') {
+    if (!CATS[key]) markIcon(key);
+    return h('img', { class: cls, src: catSrc(key), alt: '', title: name, width: '128', height: '128' });
+  }
+  probeIcon(key);
+  return h('span', { class: cls + ' todo', title: name + ': icon to make', 'aria-hidden': 'true', text: name.slice(0, 1).toUpperCase() });
+}
+
+// An item shows its photo when it has one, else its category icon.
+const pic = (id, it) => thumb(id, it) || catIcon(it.cat);
+const boxCats = boxId => [...new Set(itemsIn(boxId).map(([, it]) => it.cat || 'general'))];
+const catsToMake = () => [...S.cats.values()].filter(c => c.needsIcon && iconState.get(c.id) !== 'ok').sort((a, b) => a.name.localeCompare(b.name));
+
+function fillCatlist() {
+  const names = [...new Set([...Object.values(CATS), ...[...S.cats.values()].map(c => c.name)])].sort();
+  document.getElementById('catlist').replaceChildren(...names.map(n => h('option', { value: n })));
+}
+
+// ---------- box art and labels ----------
+
+const ART = 'assets/box-art.png';
+const artImg = () => h('img', { class: 'art', src: ART, alt: '', width: '600', height: '600' });
+
+function loadImage(src) {
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+}
+
+// Largest size from `sizes` at which `text` fits `maxW` in two lines.
+function fitText(g, text, maxW, sizes, font) {
+  for (const size of sizes) {
+    g.font = size + 'px ' + font;
+    const lines = [];
+    let line = '';
+    for (const w of text.split(/\s+/)) {
+      const t = line ? line + ' ' + w : w;
+      if (!line || g.measureText(t).width <= maxW) line = t; else { lines.push(line); line = w; }
+    }
+    lines.push(line);
+    if (lines.length <= 2 && lines.every(l => g.measureText(l).width <= maxW)) return { size, lines };
+  }
+  const size = sizes[sizes.length - 1];
+  g.font = size + 'px ' + font;
+  let t = text;
+  while (t.length > 1 && g.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+  return { size, lines: [t + '…'] };
+}
+
+// 900 x 500 px is 90 x 50 mm at 254 dpi, sharp on a label printer or plain paper.
+const labelCache = new Map();
+async function drawLabel(name, cats) {
+  const key = JSON.stringify([name, cats, cats.map(k => iconState.get(k) || '')]);
+  if (labelCache.has(key)) return labelCache.get(key);
+  await document.fonts.ready;
+  const c = document.createElement('canvas');
+  c.width = 900; c.height = 500;
+  const g = c.getContext('2d');
+  g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, 900, 500);
+  g.fillStyle = '#ECE0D0'; g.fillRect(0, 0, 330, 500);
+  try { g.drawImage(await loadImage(ART), 15, 85, 300, 300); } catch {}
+  const x = 370, w = 900 - x - 40;
+  g.fillStyle = '#008A8A'; g.font = '600 22px Poppins, Arial, sans-serif';
+  if ('letterSpacing' in g) g.letterSpacing = '4px';
+  g.fillText('YARVO  ·  INSTALL STOCK', x, 74);
+  if ('letterSpacing' in g) g.letterSpacing = '0px';
+  const fit = fitText(g, name, w, [104, 92, 80, 68, 58, 50], '"GFS Didot", Georgia, serif');
+  g.fillStyle = '#463C32';
+  let y = 88 + fit.size * .9;
+  for (const line of fit.lines) { g.fillText(line, x, y); y += fit.size * .98; }
+  // What lives in the box, so the label still reads when nobody has a phone out.
+  let ix = x;
+  for (const k of cats.slice(0, 6)) {
+    g.fillStyle = '#FFFFFF'; g.strokeStyle = '#DAD2C4'; g.lineWidth = 2;
+    g.fillRect(ix, 300, 64, 64); g.strokeRect(ix, 300, 64, 64);
+    let drawn = false;
+    if (CATS[k] || iconState.get(k) === 'ok') { try { g.drawImage(await loadImage(catSrc(k)), ix + 4, 304, 56, 56); drawn = true; } catch {} }
+    if (!drawn) {
+      g.fillStyle = '#6B655C'; g.font = '600 30px Poppins, Arial, sans-serif'; g.textAlign = 'center';
+      g.fillText(catName(k).slice(0, 1).toUpperCase(), ix + 32, 343); g.textAlign = 'start';
+    }
+    ix += 76;
+  }
+  // Tap mark: a dot and three arcs, the contactless sign.
+  g.strokeStyle = '#008A8A'; g.fillStyle = '#008A8A'; g.lineWidth = 7; g.lineCap = 'round';
+  const tx = x + 14, ty = 436;
+  g.beginPath(); g.arc(tx, ty, 6, 0, Math.PI * 2); g.fill();
+  for (const r of [22, 38, 54]) { g.beginPath(); g.arc(tx, ty, r, -Math.PI / 4, Math.PI / 4); g.stroke(); }
+  g.font = '600 36px Poppins, Arial, sans-serif';
+  g.fillText('Tap phone here', tx + 76, ty + 13);
+  g.strokeStyle = '#C3B8A5'; g.lineWidth = 2; g.strokeRect(1, 1, 898, 498);
+  const url = c.toDataURL('image/png');
+  labelCache.set(key, url);
+  return url;
+}
+
+function labelPanel(id, box) {
+  const img = h('img', { class: 'label-img', alt: 'Label for ' + box.name, width: '900', height: '500' });
+  const save = h('a', { class: 'btn', download: 'label-' + id + '.png', hidden: true, text: 'Save label' });
+  drawLabel(box.name, boxCats(id)).then(src => { img.src = src; save.href = src; save.hidden = false; })
+    .catch(() => { img.alt = 'The label could not be drawn on this phone.'; });
+  return h('section', { class: 'panel' },
+    h('h2', { text: 'Box label' }),
+    img,
+    h('div', { class: 'row' }, save),
+    h('p', { text: 'Print it at 90 x 50 mm and stick it over the tag. It shows the icons of what is inside, and redraws as items are added.' }));
+}
+
 // ---------- kits ----------
 
 async function addKit(input) {
@@ -636,8 +804,8 @@ function codeForm() {
       h('button', { class: 'btn primary', type: 'submit', text: 'Use code' })));
 }
 
-function notice(title, strong, body) {
-  return [header(title), h('div', { class: 'panel empty' }, h('strong', { text: strong }), body)];
+function notice(title, strong, body, art = false) {
+  return [header(title), h('div', { class: 'panel empty' }, art ? artImg() : null, h('strong', { text: strong }), body)];
 }
 
 function listView() {
@@ -674,11 +842,20 @@ function listView() {
       const lowN = its.filter(([iid, it]) => isLow(iid, it)).length;
       return h('li', null, h('a', { class: 'boxlink', href: '#box=' + encodeURIComponent(id) },
         h('div', null, h('div', { class: 'name', text: b.name }),
-          h('div', { class: 'item-sub' }, plural(its.length, 'item', 'items') + (b.checked ? ' · checked ' + ago(b.checked) : ''), lowN ? h('span', { class: 'chip', text: lowN + ' low' }) : null)),
+          h('div', { class: 'item-sub' }, plural(its.length, 'item', 'items') + (b.checked ? ' · checked ' + ago(b.checked) : ''), lowN ? h('span', { class: 'chip', text: lowN + ' low' }) : null,
+            its.length ? h('span', { class: 'minis' }, boxCats(id).slice(0, 6).map(k => catIcon(k))) : null)),
         h('span', { class: 'chev', 'aria-hidden': 'true', text: '›' })));
     })));
   } else {
-    out.push(h('div', { class: 'panel empty' }, h('strong', { text: 'No boxes yet' }), 'Add the first Renegade box below, then write its link to an NFC tag.'));
+    out.push(h('div', { class: 'panel empty' }, artImg(), h('strong', { text: 'No boxes yet' }), 'Add the first Renegade box below, then write its link to an NFC tag.'));
+  }
+
+  const todo = catsToMake();
+  if (todo.length) {
+    out.push(h('section', { class: 'panel' },
+      h('h2', { text: 'Icons to make' }),
+      h('p', { text: 'These categories were typed in with no icon to match. They show their first letter until Claude draws an icon for each.' }),
+      h('ul', { class: 'todo-list' }, todo.map(c => h('li', null, catIcon(c.id), c.name)))));
   }
 
   out.push(h('form', { class: 'panel', onsubmit: e => { e.preventDefault(); addBox(e.target.elements.boxName); } },
@@ -703,7 +880,7 @@ function boxView(id) {
   if (S.counting) {
     out.push(h('div', { class: 'banner', text: 'Count what is in the box and type each number. Saving sets every count and marks the box checked today.' }));
     out.push(h('ul', { class: 'list' }, its.map(([iid, it]) => h('li', { class: 'count-row' },
-      thumb(iid, it),
+      pic(iid, it),
       h('div', { class: 'item-main' }, h('div', { class: 'item-name', text: it.name }), h('div', { class: 'item-sub', text: 'was ' + shownQty(iid) + (it.unit ? ' ' + it.unit : '') })),
       h('input', { id: 'count-' + iid, type: 'number', inputmode: 'numeric', min: '0', step: '1', value: String(shownQty(iid)), 'aria-label': 'Count of ' + it.name })))));
     out.push(h('div', { class: 'row' },
@@ -715,7 +892,7 @@ function boxView(id) {
   if (its.length) {
     out.push(h('ul', { class: 'list' }, its.map(([iid, it]) => S.editing ? editRow(iid, it) : itemRow(iid, it))));
   } else if (!S.editing) {
-    out.push(h('div', { class: 'panel empty' }, h('strong', { text: 'Nothing in this box yet' }), 'Tap Edit items to list what lives in it.'));
+    out.push(h('div', { class: 'panel empty' }, artImg(), h('strong', { text: 'Nothing in this box yet' }), 'Tap Edit items to list what lives in it.'));
   }
 
   if (S.editing) {
@@ -723,6 +900,7 @@ function boxView(id) {
       h('h2', { text: 'Add an item' }),
       h('div', { class: 'form' },
         h('label', { class: 'full' }, 'Item', h('input', { id: 'itemName', name: 'itemName', type: 'text', placeholder: 'e.g. 50 mm PVC elbows', autocomplete: 'off', required: true })),
+        h('label', { class: 'full' }, 'Category', h('input', { id: 'itemCat', name: 'itemCat', type: 'text', list: 'catlist', placeholder: 'Plumbing, Electrical, Fixings…', autocomplete: 'off' })),
         h('label', null, 'Unit (optional)', h('input', { id: 'itemUnit', name: 'itemUnit', type: 'text', placeholder: 'each, bags, m', autocomplete: 'off' })),
         h('label', null, 'Count now', h('input', { id: 'itemQty', name: 'itemQty', type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: '0' })),
         h('label', { class: 'full' }, 'Flag as low at or below (optional)', h('input', { id: 'itemMin', name: 'itemMin', type: 'number', inputmode: 'numeric', min: '0', step: '1' })),
@@ -738,6 +916,7 @@ function boxView(id) {
     h('div', { class: 'taglink', text: tagUrl(id) }),
     h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Copy link', onclick: e => copy(tagUrl(id), e.currentTarget) })),
     h('p', { text: 'Write this link to the tag on this box as a URL record. The link carries the code that lets a phone change counts, so keep it on the tags.' })));
+  out.push(labelPanel(id, box));
   return out;
 }
 
@@ -753,7 +932,7 @@ function itemRow(id, it) {
   const low = isLow(id, it);
   const sub = [it.unit || null, hasMin(it) ? 'low at ' + num(it.min) : null].filter(Boolean).join(' · ');
   return h('li', { class: 'item' + (low ? ' low' : '') + (it.photo ? ' has-photo' : '') },
-    thumb(id, it),
+    pic(id, it),
     h('div', { class: 'item-main' },
       h('div', { class: 'item-name', text: it.name }),
       h('div', { class: 'item-sub' }, low ? h('span', { class: 'chip', text: 'Low' }) : null, sub || null)),
@@ -773,6 +952,17 @@ function editRow(id, it) {
         onchange: e => { const r = e.target.value.trim(); act({ op: 'editItem', id, min: r === '' ? '' : Math.max(0, Math.floor(num(r))) }, 'Low level not saved'); } }),
       h('span', { text: 'count ' + shownQty(id) })),
     h('button', { class: 'btn danger' + (armed ? ' armed' : ''), type: 'button', text: armed ? 'Tap again' : 'Delete', onclick: () => deleteItem(id) }),
+    h('label', { class: 'catfield' }, catIcon(it.cat),
+      h('input', { id: 'cat-' + id, type: 'text', list: 'catlist', value: it.cat ? catName(it.cat) : '', placeholder: 'Category', 'aria-label': 'Category of ' + it.name,
+        onchange: async e => {
+          const v = e.target.value.trim();
+          if (BoxStore.slug(v) === (it.cat || '')) return;
+          const known = new Set(S.cats.keys());
+          if (await act({ op: 'editItem', id, cat: v }, 'Category not saved')) {
+            const added = [...S.cats.keys()].find(k => !known.has(k));
+            if (added) say(catName(added) + ' has no icon yet. It is listed under Icons to make on All boxes.', 9000);
+          }
+        } })),
     h('div', { class: 'photo-row' },
       thumb(id, it),
       h('label', { class: 'btn small' }, it.photo ? 'Replace photo' : 'Add photo',
@@ -802,7 +992,7 @@ function kitView(id) {
   }
 
   if (!lines.length && !S.editing) {
-    out.push(h('div', { class: 'panel empty' }, h('strong', { text: 'No parts listed' }), 'Tap Edit kit to list what one install uses.'));
+    out.push(h('div', { class: 'panel empty' }, artImg(), h('strong', { text: 'No parts listed' }), 'Tap Edit kit to list what one install uses.'));
   }
 
   if (lines.length) {
@@ -818,7 +1008,7 @@ function kitView(id) {
       }
       const isShort = have < l.qty;
       return h('li', { class: 'kitline' + (isShort ? ' short' : '') },
-        thumb(l.item, it),
+        pic(l.item, it),
         h('div', { class: 'item-main' },
           h('div', { class: 'item-name', text: it.name }),
           h('div', { class: 'item-sub' }, isShort ? h('span', { class: 'chip', text: 'short ' + (l.qty - have) }) : null,
@@ -886,16 +1076,17 @@ function render() {
 
   let kids;
   if (!REPO) kids = notice('Box Stock', 'Not connected yet', 'config.js names no stock repo. Set STOCK_REPO to the private repo that holds stock.json.');
-  else if (!KEY) kids = [...notice('Box Stock', 'Tap a box tag', 'Hold your phone to the NFC tag on a Renegade box to open its stock.'), codeForm()];
+  else if (!KEY) kids = [...notice('Box Stock', 'Tap a box tag', 'Hold your phone to the NFC tag on a Renegade box to open its stock.', true), codeForm()];
   else if (S.badKey) kids = [...notice('Box Stock', 'This tag code no longer works', 'It may have expired or been replaced. Tap a box tag with the new link, or ask Ethan for one.'), codeForm()];
   else if (!S.loaded) kids = [header(S.view ? 'Box' : 'Box Stock', S.offline ? 'Can’t reach the stock list yet. It keeps trying.' : 'Loading…')];
   else kids = S.kitView ? kitView(S.kitView) : S.view ? boxView(S.view) : listView();
   app.replaceChildren(...kids);
+  fillCatlist();
 
-  // Name and low-level fields show the saved value unless that field has focus.
+  // Name, low-level and category fields show the saved value unless that field has focus.
   for (const el of app.querySelectorAll('input[id]')) {
     if (!(el.id in keep)) continue;
-    const savedField = el.id.startsWith('name-') || el.id.startsWith('min-');
+    const savedField = el.id.startsWith('name-') || el.id.startsWith('min-') || el.id.startsWith('cat-');
     if (!savedField || el.id === focus) el.value = keep[el.id];
   }
   if (focus) { const f = document.getElementById(focus); if (f) f.focus(); }
@@ -910,8 +1101,9 @@ let shape = '';
 function shapeKey() {
   return JSON.stringify([S.view, S.kitView, S.editing, S.counting, S.armed, S.badKey, S.loaded, S.offline && !S.loaded, S.lastTake,
     [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked]),
-    [...S.items].map(([id, it]) => [id, it.box, it.name, it.unit, it.min, it.photo]),
-    [...S.kits].map(([id, k]) => [id, k.name, k.lines])]);
+    [...S.items].map(([id, it]) => [id, it.box, it.name, it.unit, it.min, it.photo, it.cat]),
+    [...S.kits].map(([id, k]) => [id, k.name, k.lines]),
+    [...S.cats].map(([id, c]) => [id, c.name, c.needsIcon]), [...iconState].filter(([, v]) => v === 'ok')]);
 }
 function refresh() {
   if (S.view && !S.editing && !S.counting && shapeKey() === shape) {

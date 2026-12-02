@@ -1,6 +1,9 @@
 // Stock rules, kept apart from the page so they can be tested in Node.
-// The whole stock list is one JSON document: { boxes, items, kits, recent }.
+// The whole stock list is one JSON document: { boxes, items, kits, cats, recent }.
 // A kit is an install's standard parts list: { id, name, lines: [{ item, qty }] }.
+// An item's `cat` is a category key. The built-in keys have an icon in
+// assets/cats/; any other key is recorded in `cats` with needsIcon until its
+// icon is drawn and pushed there.
 // Every change is an op applied to it; `recent` holds the request ids
 // already applied, so an op resent after lost signal counts once.
 (function (root) {
@@ -35,7 +38,23 @@
   }
 
   function empty() {
-    return { boxes: [], items: [], kits: [], recent: [] };
+    return { boxes: [], items: [], kits: [], cats: [], recent: [] };
+  }
+
+  const CATS = { plumbing: 'Plumbing', electrical: 'Electrical', fixings: 'Fixings', sealants: 'Sealants',
+    concrete: 'Concrete', tools: 'Tools', ppe: 'PPE', fencing: 'Fencing', general: 'General' };
+
+  // Returns the key for a typed category name, or null for none. A name with
+  // no built-in icon is recorded once in s.cats with needsIcon.
+  function useCat(s, name, at, notes) {
+    const n = String(name == null ? '' : name).trim();
+    if (!n) return null;
+    const key = slug(n);
+    if (!key) throw new Error('category "' + n + '" has no letters or digits');
+    if (CATS[key] || s.cats.some(c => c.id === key)) return key;
+    s.cats.push({ id: key, name: text(n, 'category', 40), needsIcon: true, added: at });
+    if (notes) notes.push('new category ' + n + ', icon to make');
+    return key;
   }
 
   function findKit(state, id) {
@@ -52,6 +71,7 @@
       boxes: Array.isArray(s.boxes) ? s.boxes : [],
       items: Array.isArray(s.items) ? s.items : [],
       kits: Array.isArray(s.kits) ? s.kits : [],
+      cats: Array.isArray(s.cats) ? s.cats : [],
       recent: Array.isArray(s.recent) ? s.recent : [],
     };
   }
@@ -89,15 +109,27 @@
       const min = op.min === '' || op.min == null ? null : whole(op.min, 'low level');
       const id = op.newId;
       if (!/^i[0-9a-z]{6,16}$/.test(String(id)) || s.items.some(i => i.id === id)) throw new Error('item id "' + id + '" is not usable');
-      s.items.push({ id, box: op.box, name, unit: String(op.unit || '').trim().slice(0, 20), qty, min, updated: op.at });
-      return 'add ' + name + ' = ' + qty;
+      const notes = [];
+      const cat = useCat(s, op.cat, op.at, notes);
+      s.items.push({ id, box: op.box, name, unit: String(op.unit || '').trim().slice(0, 20), qty, min, cat, updated: op.at });
+      return 'add ' + name + ' = ' + qty + (notes.length ? ' (' + notes.join(', ') + ')' : '');
     },
 
     editItem(s, op) {
       const it = findItem(s, op.id);
+      const notes = [];
       if ('name' in op) it.name = text(op.name, 'item name', 80);
       if ('min' in op) it.min = op.min === '' || op.min == null ? null : whole(op.min, 'low level');
-      return 'edit ' + it.name;
+      if ('cat' in op) it.cat = useCat(s, op.cat, op.at, notes);
+      return 'edit ' + it.name + (notes.length ? ' (' + notes.join(', ') + ')' : '');
+    },
+
+    // Sent by the page once a recorded category's icon file loads.
+    catIcon(s, op) {
+      const c = s.cats.find(x => x.id === op.id);
+      if (!c) throw new Error('no recorded category "' + op.id + '"');
+      c.needsIcon = false;
+      return 'icon made for ' + c.name;
     },
 
     deleteItem(s, op) {
@@ -246,7 +278,7 @@
     }
   }
 
-  const api = { apply, commit, empty, normalise, slug, num };
+  const api = { apply, commit, empty, normalise, slug, num, CATS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.BoxStore = api;
 })(this);

@@ -1,3 +1,4 @@
 gates/
 box-stock.html
 .unlazy-hook-state.json
+__pycache__/

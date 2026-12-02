@@ -31,6 +31,35 @@ position, and saves it as `images/<item id>.jpg` in `box-stock-data`. Each
 phone downloads a photo once and keeps it. Replacing or removing a photo
 leaves the old one in the repo history.
 
+## Categories
+
+Each item has a category, typed or picked under Edit items. The item row
+shows the category's icon, or the item's photo when it has one, and the All
+boxes list shows the icons of what each box holds. Nine categories ship with
+an icon in `assets/cats/`: Plumbing, Electrical, Fixings, Sealants, Concrete,
+Tools, PPE, Fencing, General. An item with no category shows General.
+
+A category typed in with no icon is recorded in `stock.json` under `cats`
+with `needsIcon: true`. It shows its first letter until its icon exists, and
+All boxes lists it under Icons to make. To make one:
+
+1. Render it with Codex (`/codex-image`) in the style of `art/icon-sheet.png`:
+   a flat icon, teal `#0E7774` and near-black `#10201F` on white.
+2. `python tools/icons.py one <render.png> <key>`, where the key is the
+   category's `id` in `stock.json`. It writes `assets/cats/<key>.png`.
+3. Commit and push. The first phone to load the new icon sets `needsIcon` to
+   false, which empties it from Icons to make.
+
+`python tools/icons.py sheet art/icon-sheet.png` and `art art/box-art.png`
+rebuild the built-in icons and the box art from the Codex renders in `art/`.
+
+## Box labels
+
+Each box page ends with a 90 x 50 mm label: the box art, the box name, the
+icons of what is inside and a Tap phone here mark. Save label downloads it as
+a PNG to print and stick over the NFC tag. It redraws when the box's items
+change, so print it once the box is filled.
+
 ## Make the tag code (once)
 
 The tag code is a fine-grained GitHub token that can only read and write
@@ -78,6 +107,6 @@ every tag.
 
 Edit the number on the box page, or revert the commit in `box-stock-data`.
 
-Tests, run from this folder: `node gates/test-store.js` (stock rules and two
-phones saving at once) and `node gates/smoke.js` (page in headless Edge
-against a fake GitHub API).
+Tests, run from this folder: `node gates/test-store.js` (stock rules,
+categories and two phones saving at once) and `node gates/smoke.js` (page in
+headless Edge against a fake GitHub API, including categories and labels).
