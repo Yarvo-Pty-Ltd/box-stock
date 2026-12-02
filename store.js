@@ -1,4 +1,4 @@
-// Stock rules, kept apart from the page so they can be tested in Node.
+﻿// Stock rules, kept apart from the page so they can be tested in Node.
 // The whole stock list is one JSON document: { boxes, items, kits, cats, recent }.
 // A kit is an install's standard parts list: { id, name, lines: [{ item, qty }] }.
 // An item's `cat` is a category key. The built-in keys have an icon in
@@ -62,6 +62,16 @@
     if (!k) throw new Error('no kit with id "' + id + '": it may have been deleted');
     return k;
   }
+
+  function mm(v, what, lo, hi) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < lo || n > hi) throw new Error(what + ' ' + v + ' mm is not a number from ' + lo + ' to ' + hi);
+    return Math.round(n * 10000) / 10000;
+  }
+  // Metres of material, whole, between a core of `core` mm and an outside of `outer` mm.
+  const rollMetres = (core, thick, outer) => Math.max(0, Math.round(Math.PI * (outer * outer - core * core) / (4 * thick) / 1000));
+  // The thickness a full roll implies: its labelled length in metres and its diameter when full.
+  const rollThickness = (core, outer, metres) => Math.PI * (outer * outer - core * core) / (4 * metres * 1000);
 
   function bottle(it, id) {
     const b = (it.open || []).find(x => x.id === id);
@@ -138,7 +148,31 @@
         if (it.liquid && !Array.isArray(it.open)) it.open = [];
         notes.push(it.liquid ? 'liquid, sealed bottles plus open levels' : 'counted whole');
       }
+      // roll: { core, thick } in mm, or null to count it as whole items again.
+      if ('roll' in op) {
+        if (op.roll === null) { delete it.roll; notes.push('counted whole'); }
+        else {
+          const core = mm(op.roll && op.roll.core, 'core diameter', 5, 2000);
+          const thick = mm(op.roll && op.roll.thick, 'thickness', 0.001, 20);
+          it.roll = { ...(it.roll || {}), core, thick };
+          notes.push('roll, core ' + core + ' mm, ' + thick + ' mm thick');
+        }
+      }
       return 'edit ' + it.name + (notes.length ? ' (' + notes.join(', ') + ')' : '');
+    },
+
+    // Works out the metres left on a roll from the diameter measured across it:
+    // the material is a ring, pi (D^2 - d^2) / 4 in area, divided by its thickness.
+    measureRoll(s, op) {
+      const it = findItem(s, op.id);
+      if (!it.roll) throw new Error(it.name + ' has no roll sizes: set them under Edit items');
+      const outer = mm(op.outer, 'diameter across the roll', 1, 5000);
+      if (outer <= it.roll.core) throw new Error('diameter ' + outer + ' mm is not more than the ' + it.roll.core + ' mm core: that roll is empty');
+      it.qty = rollMetres(it.roll.core, it.roll.thick, outer);
+      it.roll.outer = outer;
+      it.roll.measured = op.at;
+      it.updated = op.at;
+      return it.name + ': measured ' + outer + ' mm across, about ' + it.qty + ' m left';
     },
 
     // Takes one sealed bottle and adds it to the open ones, full.
@@ -326,7 +360,7 @@
     }
   }
 
-  const api = { apply, commit, empty, normalise, slug, num, CATS, liquidTotal };
+  const api = { apply, commit, empty, normalise, slug, num, CATS, liquidTotal, rollMetres, rollThickness };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.BoxStore = api;
 })(this);

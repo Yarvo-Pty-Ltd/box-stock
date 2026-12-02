@@ -93,6 +93,17 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--teal); outline-
 .bottle output { justify-self: end; font: 400 20px/1 var(--font-display); color: var(--ink); text-align: right; font-variant-numeric: lining-nums tabular-nums; }
 .bottle .btn { justify-self: stretch; padding-inline: 8px; }
 .bottles .open-new { justify-self: start; margin-top: 4px; }
+/* Rolls: metres left instead of a stepper, and a measure field under the row. */
+.item.roll { flex-wrap: wrap; }
+.metres { display: flex; align-items: baseline; gap: 4px; flex: none; }
+.metres .unit { font: 400 18px/1 var(--font-display); color: var(--ink-soft); }
+.measure { flex-basis: 100%; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font: 400 12px/1.3 var(--font-ui); color: var(--ink-soft); }
+.item .measure input[type="number"] { width: 6.5em; flex: none; }
+.item .measure label { display: inline; margin: 0; }
+.rollform { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; padding: 12px; background: var(--sand); }
+.rollform label { display: grid; gap: 4px; font: 600 11px/1.2 var(--font-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft); }
+.rollform .full { grid-column: 1 / -1; }
+.rollform p { grid-column: 1 / -1; margin: 0; font: 400 12px/1.4 var(--font-ui); color: var(--ink-soft); }
 .check input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--teal); }
 .stepper { display: flex; align-items: center; gap: 6px; flex: none; }
 .step { width: 54px; height: 54px; border: 1.5px solid var(--teal); border-radius: 0; background: transparent; color: var(--teal); font: 500 28px/1 var(--font-ui); display: grid; place-items: center; user-select: none; -webkit-user-select: none; }
@@ -202,7 +213,7 @@ const syncEl = document.getElementById('sync');
 const statusEl = document.getElementById('status');
 const S = {
   boxes: new Map(), items: new Map(), kits: new Map(), cats: new Map(), loaded: false, lastWrite: 0,
-  kitView: null, counting: false, lastTake: null,
+  kitView: null, counting: false, lastTake: null, rollSetup: null,
   offline: false, badKey: false, editing: false, armed: null, view: null,
 };
 let KEY = null;
@@ -835,7 +846,7 @@ function listView() {
       h('ul', { class: 'lowlist' }, low.map(([id, it]) => h('li', null,
         h('a', { href: '#box=' + encodeURIComponent(it.box) },
           h('span', { class: 'what' }, it.name, h('small', { text: S.boxes.get(it.box).name })),
-          h('span', { class: 'n', text: shownTotal(id, it) + ' / ' + num(it.min) })))))));
+          h('span', { class: 'n', text: shownTotal(id, it) + ' / ' + num(it.min) + (it.roll ? ' m' : '') })))))));
   }
 
   const kits = [...S.kits].sort(byName);
@@ -897,7 +908,7 @@ function boxView(id) {
     out.push(h('div', { class: 'banner', text: 'Count what is in the box and type each number. Saving sets every count and marks the box checked today.' }));
     out.push(h('ul', { class: 'list' }, its.map(([iid, it]) => h('li', { class: 'count-row' },
       pic(iid, it),
-      h('div', { class: 'item-main' }, h('div', { class: 'item-name', text: it.name }), h('div', { class: 'item-sub', text: 'was ' + shownQty(iid) + (it.liquid ? ' sealed, open bottles not counted here' : it.unit ? ' ' + it.unit : '') })),
+      h('div', { class: 'item-main' }, h('div', { class: 'item-name', text: it.name }), h('div', { class: 'item-sub', text: 'was ' + shownQty(iid) + (it.liquid ? ' sealed, open bottles not counted here' : it.roll ? ' m' : it.unit ? ' ' + it.unit : '') })),
       h('input', { id: 'count-' + iid, type: 'number', inputmode: 'numeric', min: '0', step: '1', value: String(shownQty(iid)), 'aria-label': 'Count of ' + it.name })))));
     out.push(h('div', { class: 'row' },
       h('button', { class: 'btn primary', type: 'button', text: 'Save count', onclick: () => saveCount(id) }),
@@ -947,6 +958,7 @@ function itemRow(id, it) {
   const q = shownQty(id);
   const low = isLow(id, it);
   const open = it.liquid ? it.open || [] : [];
+  if (it.roll) return rollRow(id, it, low);
   const sub = [it.liquid ? 'sealed' + (open.length ? ' · ' + open.length + ' open' : '') : it.unit || null,
     hasMin(it) && !it.noRefill ? 'low at ' + num(it.min) : null].filter(Boolean).join(' · ');
   const gone = it.noRefill && q === 0 && !open.length;
@@ -961,6 +973,63 @@ function itemRow(id, it) {
       h('output', { class: 'qty' + (queued(id) ? ' dirty' : ''), 'data-qty': id, text: q }),
       h('button', { class: 'step plus', type: 'button', 'aria-label': 'Add one ' + it.name, onclick: () => bump(id, 1), text: '+' })),
     it.liquid ? bottles(id, it, open, q) : null);
+}
+
+// A roll shows metres left, worked out from the diameter measured across it.
+// No stepper: nobody counts warning tape a metre at a time.
+function rollRow(id, it, low) {
+  const r = it.roll;
+  const sub = [r.measured ? 'measured ' + r.outer + ' mm across ' + ago(r.measured) : 'not measured yet',
+    hasMin(it) && !it.noRefill ? 'low at ' + num(it.min) + ' m' : null].filter(Boolean).join(' · ');
+  const measure = () => {
+    const el = document.getElementById('ro-' + id);
+    const v = Number(el && el.value);
+    if (!el || !(v > r.core)) { say('Type the diameter across the roll in mm. It has to be more than the ' + r.core + ' mm core.'); if (el) el.focus(); return; }
+    act({ op: 'measureRoll', id, outer: v }, 'Measurement not saved').then(ok => { if (ok) say('About ' + S.items.get(id).qty + ' m left on ' + it.name + '.'); });
+  };
+  return h('li', { class: 'item roll' + (low ? ' low' : '') + (it.photo ? ' has-photo' : '') },
+    pic(id, it),
+    h('div', { class: 'item-main' },
+      h('div', { class: 'item-name', text: it.name }),
+      h('div', { class: 'item-sub' }, low ? h('span', { class: 'chip', text: 'Low' }) : null, sub)),
+    h('div', { class: 'metres' }, h('span', { class: 'unit', text: '≈' }), h('output', { class: 'qty', 'data-qty': id, text: num(it.qty) }), h('span', { class: 'unit', text: 'm' })),
+    h('form', { class: 'measure', novalidate: true, onsubmit: e => { e.preventDefault(); measure(); } },
+      h('label', { for: 'ro-' + id, text: 'Across the roll (mm)' }),
+      h('input', { id: 'ro-' + id, type: 'number', inputmode: 'decimal', min: String(r.core), step: 'any', placeholder: 'mm', 'aria-label': 'Diameter across ' + it.name + ' in mm' }),
+      h('button', { class: 'btn small', type: 'submit', text: 'Work out metres' })));
+}
+
+// Roll sizes under Edit items. The thickness can be typed, or worked out from
+// a full roll's labelled length and its diameter when full, which is more
+// reliable than measuring a film a tenth of a millimetre thick.
+function rollForm(id, it) {
+  const r = it.roll || {};
+  const val = k => { const el = document.getElementById(k + id); return el ? el.value.trim() : ''; };
+  const save = () => {
+    const core = Number(val('rc-'));
+    let thick = val('rt-') === '' ? NaN : Number(val('rt-'));
+    const len = Number(val('rl-')), full = Number(val('rf-'));
+    if (!(core > 0)) { say('Type the core diameter in mm: measure across the cardboard tube.'); return; }
+    let worked = false;
+    if (!(thick > 0)) {
+      if (!(len > 0 && full > core)) { say('Type the thickness in mm, or the length on the label and the diameter of a full roll.'); return; }
+      thick = Math.round(BoxStore.rollThickness(core, full, len) * 10000) / 10000;
+      worked = true;
+    }
+    act({ op: 'editItem', id, roll: { core, thick } }, 'Roll sizes not saved').then(ok => {
+      if (!ok) return;
+      S.rollSetup = null;
+      render();
+      say((worked ? 'Thickness works out at ' + thick + ' mm. ' : '') + 'Now measure across the roll on the item.', 9000);
+    });
+  };
+  return h('div', { class: 'rollform' },
+    h('label', null, 'Core diameter (mm)', h('input', { id: 'rc-' + id, type: 'number', inputmode: 'decimal', step: 'any', value: r.core != null ? String(r.core) : '' })),
+    h('label', null, 'Thickness (mm)', h('input', { id: 'rt-' + id, type: 'number', inputmode: 'decimal', step: 'any', value: r.thick != null ? String(r.thick) : '', placeholder: 'e.g. 0.1' })),
+    h('p', { text: 'Or leave thickness empty and give a full roll: the length on its label and how wide it is when full. That works the thickness out more reliably than measuring the film.' }),
+    h('label', null, 'Length on label (m)', h('input', { id: 'rl-' + id, type: 'number', inputmode: 'decimal', step: 'any' })),
+    h('label', null, 'Full roll diameter (mm)', h('input', { id: 'rf-' + id, type: 'number', inputmode: 'decimal', step: 'any' })),
+    h('button', { class: 'btn primary full', type: 'button', text: 'Save roll sizes', onclick: save }));
 }
 
 // One slider per open bottle, in tenths judged by eye. Dragging shows the
@@ -1017,6 +1086,15 @@ function editRow(id, it) {
       h('input', { id: 'lq-' + id, type: 'checkbox', checked: !!it.liquid,
         onchange: e => act({ op: 'editItem', id, liquid: e.target.checked }, 'Liquid setting not saved') }),
       'Liquid: the count is sealed bottles, and each open bottle gets a level slider'),
+    h('label', { class: 'check' },
+      h('input', { id: 'rm-' + id, type: 'checkbox', checked: !!it.roll || S.rollSetup === id,
+        onchange: e => {
+          if (e.target.checked) { S.rollSetup = id; render(); }
+          else if (it.roll) act({ op: 'editItem', id, roll: null }, 'Roll setting not saved');
+          else { S.rollSetup = null; render(); }
+        } }),
+      'Roll: work out the metres left from the diameter across it'),
+    it.roll || S.rollSetup === id ? rollForm(id, it) : null,
     h('div', { class: 'photo-row' },
       thumb(id, it),
       h('label', { class: 'btn small' }, it.photo ? 'Replace photo' : 'Add photo',
@@ -1161,7 +1239,8 @@ let shape = '';
 function shapeKey() {
   return JSON.stringify([S.view, S.kitView, S.editing, S.counting, S.armed, S.badKey, S.loaded, S.offline && !S.loaded, S.lastTake,
     [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked]),
-    [...S.items].map(([id, it]) => [id, it.box, it.name, it.unit, it.min, it.photo, it.cat, !!it.noRefill, !!it.liquid, it.liquid ? it.open : null]),
+    [...S.items].map(([id, it]) => [id, it.box, it.name, it.unit, it.min, it.photo, it.cat, !!it.noRefill, !!it.liquid, it.liquid ? it.open : null, it.roll || null]),
+    S.rollSetup,
     [...S.kits].map(([id, k]) => [id, k.name, k.lines]),
     [...S.cats].map(([id, c]) => [id, c.name, c.needsIcon]), [...iconState].filter(([, v]) => v === 'ok')]);
 }

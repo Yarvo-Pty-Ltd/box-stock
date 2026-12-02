@@ -73,6 +73,25 @@ Running low counts sealed bottles plus the open levels: 1 sealed with open
 bottles at 30% and 20% is 1.5 bottles. Count box sets the sealed count only;
 set the open bottles with their sliders.
 
+## Rolls
+
+For a roll measured in metres, such as the orange electrical warning tape,
+tick Roll on the item under Edit items and give its sizes:
+
+- Core diameter: across the cardboard tube, in mm.
+- Thickness of the film in mm, or leave it empty and give a full roll's
+  length on the label (m) and its diameter when full (mm). The page works
+  the thickness out from those, which is more reliable than measuring a film
+  about 0.1 mm thick.
+
+The row then shows about how many metres are left. To update it, measure
+across the roll in mm and tap Work out metres. The material is a ring, so
+
+    metres = pi x (outer^2 - core^2) / (4 x thickness) / 1000   (sizes in mm)
+
+A 76 mm core, 300 mm across and 0.1 mm film is 661 m. Film that is loosely
+wound reads high, so treat the figure as approximate. Low at is in metres.
+
 ## Box labels
 
 Each box page ends with a 90 x 50 mm label: the box art, the box name, the
