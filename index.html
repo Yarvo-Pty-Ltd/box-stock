@@ -146,6 +146,18 @@ a.btn { text-decoration: none; }
 .readrow.on .tick { background: var(--teal); border-color: var(--teal); }
 .readrow.on .readname, .readrow.on .readqty { color: var(--ink-soft); }
 .readrow.off .readqty { color: var(--low); }
+.readline { padding: 12px 0; }
+.readtop { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; }
+.readtop .yn { grid-column: 1 / -1; display: flex; gap: 8px; justify-content: flex-end; }
+.yn button { min-width: 88px; min-height: 44px; padding: 0 14px; border: 1.5px solid var(--line-hard); background: var(--page); color: var(--ink); font: 600 14px/1 var(--font-ui); border-radius: 3px; cursor: pointer; }
+.yn button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.yn .yn-yes[aria-pressed="true"] { background: var(--teal); border-color: var(--teal); color: #fff; }
+.yn .yn-no[aria-pressed="true"] { background: var(--low); border-color: var(--low); color: #fff; }
+.readline.yes .readname, .readline.yes .readqty { color: var(--ink-soft); }
+.readline.no .readname { color: var(--low); }
+.readnote { margin-top: 10px; }
+.readnotes { width: 100%; min-width: 0; padding: 11px 12px; border: 1px solid var(--line-hard); border-radius: 3px; background: var(--page); font: 400 16px/1.4 var(--font-ui); color: var(--ink); resize: vertical; }
+@media (min-width: 600px) { .readtop { grid-template-columns: minmax(0, 1fr) auto auto; } .readtop .yn { grid-column: auto; } }
 .lowlist li + li { border-top: 1px solid var(--line); }
 .lowlist a { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; text-decoration: none; color: inherit; padding: 12px 0; }
 .lowlist .what { min-width: 0; overflow-wrap: anywhere; font: 400 18px/1.25 var(--font-display); }
@@ -231,7 +243,7 @@ const syncEl = document.getElementById('sync');
 const statusEl = document.getElementById('status');
 const S = {
   boxes: new Map(), items: new Map(), kits: new Map(), cats: new Map(), loaded: false, lastWrite: 0,
-  kitView: null, counting: false, lastTake: null, rollSetup: null, readout: null, ticks: new Set(),
+  kitView: null, counting: false, lastTake: null, rollSetup: null, readout: null, read: null,
   offline: false, badKey: false, editing: false, armed: null, view: null,
 };
 let KEY = null;
@@ -351,6 +363,7 @@ function applyState(state) {
   S.items = new Map(state.items.map(i => [i.id, i]));
   S.kits = new Map(state.kits.map(k => [k.id, k]));
   S.cats = new Map(state.cats.map(c => [c.id, c]));
+  S.read = state.readout || null;
   S.loaded = true;
   S.offline = false;
 }
@@ -374,7 +387,7 @@ async function drain() {
   saveQueue();
   let ok = false;
   try {
-    const res = await BoxStore.commit(io, batch.map(o => ({ op: 'bump', id: o.id, delta: o.delta, rid: o.rid, at: o.at })));
+    const res = await BoxStore.commit(io, batch.map(({ sent, ...o }) => o));
     queue = queue.filter(o => !batch.includes(o));
     saveQueue();
     S.lastWrite = Date.now();
@@ -1027,32 +1040,84 @@ function readText(id, it) {
 }
 
 // Read out: every box's items, box by box, for one person to read aloud and
-// another to check. Ticks live on this phone only and save nothing.
+// another to check. Each line gets a Yes or a No, a No line takes a note, and
+// the page has one overall note. All of it is shared through stock.json and
+// belongs to the week starting Monday; the first mark of a new week wipes it.
+function weekOf(d = new Date()) {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getDay() + 6) % 7);
+  return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+}
+
+// This week's saved read-out with this phone's unsent marks and notes laid over it.
+function readState() {
+  const week = weekOf();
+  const r = S.read && S.read.week === week ? S.read : null;
+  const st = { week, marks: { ...(r ? r.marks : {}) }, notes: { ...(r ? r.notes : {}) }, note: r ? r.note || '' : '' };
+  for (const o of queue) {
+    if (o.week !== week) continue;
+    if (o.op === 'readClear') { st.marks = {}; st.notes = {}; st.note = ''; }
+    else if (o.op === 'readMark') { if (o.mark) st.marks[o.item] = o.mark; else delete st.marks[o.item]; }
+    else if (o.op === 'readNote') {
+      const t = String(o.text || '').trim();
+      if (!o.item) st.note = t; else if (t) st.notes[o.item] = t; else delete st.notes[o.item];
+    }
+  }
+  return st;
+}
+
+// Marks go out through the tap queue so a fast read-out never waits on a save.
+function queueRead(op) {
+  if (!canEdit()) return;
+  const entry = { rid: rid(), ...op, week: weekOf(), at: now() };
+  const last = queue[queue.length - 1];
+  if (last && !last.sent && op.op !== 'readClear' && last.op === op.op && (last.item || null) === (op.item || null)) queue[queue.length - 1] = entry;
+  else queue.push(entry);
+  saveQueue();
+  render();
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(drain, 700);
+}
+
 function readoutView(only) {
   const ids = only ? (S.boxes.has(only) ? [only] : []) : sortedBoxes().map(([id]) => id);
   const all = ids.flatMap(b => itemsIn(b).map(([iid]) => iid));
-  const done = all.filter(i => S.ticks.has(i)).length;
+  const rs = readState();
+  const done = all.filter(i => rs.marks[i]).length;
+  const noN = all.filter(i => rs.marks[i] === 'n').length;
+  const [y, m, d] = rs.week.split('-').map(Number);
+  const weekLabel = 'week of ' + new Date(y, m - 1, d).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' });
+  const anything = done || rs.note || Object.keys(rs.notes).length;
   const back = h('a', { class: 'back', href: only ? '#box=' + encodeURIComponent(only) : '#' }, only && S.boxes.has(only) ? '‹ ' + S.boxes.get(only).name : '‹ All boxes');
-  const out = [back, header('Read out', done + ' of ' + all.length + ' checked',
-    done ? h('button', { class: 'btn', type: 'button', text: 'Clear ticks', onclick: () => { S.ticks.clear(); render(); } }) : null, only ? 'One box' : 'Every box')];
+  const out = [back, header('Read out', done + ' of ' + all.length + ' checked' + (noN ? ', ' + noN + ' no' : '') + ' · ' + weekLabel,
+    anything ? h('button', { class: 'btn danger' + (S.armed === 'readclear' ? ' armed' : ''), type: 'button', text: S.armed === 'readclear' ? 'Tap again to clear' : 'Start again',
+      onclick: () => { if (arm('readclear')) queueRead({ op: 'readClear' }); } }) : null, only ? 'One box' : 'Every box')];
   if (!all.length) return [...out, h('div', { class: 'panel empty' }, h('strong', { text: 'Nothing to read out' }), 'Add items to a box first.')];
-  out.push(h('div', { class: 'banner', text: 'One person reads each line aloud. The other checks it against what is really there and says so; tap the line once it matches. A wrong count is fixed on the box page. Ticks stay on this phone and change nothing.' }));
+  out.push(h('div', { class: 'banner', text: 'One person reads each line aloud. The other checks it against what is really there: Yes if it matches, No if it does not, and say what is wrong in the note. Every phone sees the same marks and notes, and they clear each Monday. A wrong count is fixed on the box page.' }));
   for (const b of ids) {
     const its = itemsIn(b);
     if (!its.length) continue;
-    const n = its.filter(([iid]) => S.ticks.has(iid)).length;
+    const n = its.filter(([iid]) => rs.marks[iid]).length;
     out.push(h('section', { class: 'panel readbox' },
       h('h2', null, S.boxes.get(b).name, h('span', { class: 'readn', text: n + ' of ' + its.length })),
       h('ul', { class: 'readlist' }, its.map(([iid, it]) => {
-        const on = S.ticks.has(iid);
-        return h('li', null, h('button', { type: 'button', class: 'readrow' + (on ? ' on' : ''), 'aria-pressed': String(on),
-          onclick: () => { if (on) S.ticks.delete(iid); else S.ticks.add(iid); render(); } },
-          h('span', { class: 'tick', 'aria-hidden': 'true', text: on ? '✓' : '' }),
-          h('span', { class: 'readname', text: it.name }),
-          h('span', { class: 'readqty', text: readText(iid, it) })));
+        const mk = rs.marks[iid];
+        const set = v => queueRead({ op: 'readMark', item: iid, mark: mk === v ? null : v });
+        return h('li', { class: 'readline' + (mk === 'y' ? ' yes' : mk === 'n' ? ' no' : ''), 'data-item': iid },
+          h('div', { class: 'readtop' },
+            h('span', { class: 'readname', text: it.name }),
+            h('span', { class: 'readqty', text: readText(iid, it) }),
+            h('div', { class: 'yn' },
+              h('button', { type: 'button', class: 'yn-yes', 'aria-pressed': String(mk === 'y'), 'aria-label': 'Yes, ' + it.name + ' matches', text: '✓ Yes', onclick: () => set('y') }),
+              h('button', { type: 'button', class: 'yn-no', 'aria-pressed': String(mk === 'n'), 'aria-label': 'No, ' + it.name + ' does not match', text: '✕ No', onclick: () => set('n') }))),
+          mk === 'n' || rs.notes[iid] ? h('input', { class: 'readnote', id: 'rn-' + iid, type: 'text', maxlength: '200', value: rs.notes[iid] || '', placeholder: 'What is wrong? e.g. only 3, one cracked', 'aria-label': 'Note on ' + it.name,
+            onchange: e => queueRead({ op: 'readNote', item: iid, text: e.target.value }) }) : null);
       }))));
   }
-  if (done === all.length) out.push(h('div', { class: 'panel empty' }, h('strong', { text: 'All ' + all.length + ' checked' }), 'Every line matched.'));
+  if (done === all.length) out.push(h('div', { class: 'panel empty' }, h('strong', { text: 'All ' + all.length + ' checked' }), noN ? plural(noN, 'line', 'lines') + ' marked No.' : 'Every line matched.'));
+  out.push(h('section', { class: 'panel' },
+    h('h2', { text: 'Notes' }),
+    h('textarea', { class: 'readnotes', id: 'rn-all', rows: '4', maxlength: '2000', value: rs.note, placeholder: 'Anything else from this read-out', 'aria-label': 'Read-out notes',
+      onchange: e => queueRead({ op: 'readNote', text: e.target.value }) })));
   return out;
 }
 
@@ -1331,7 +1396,7 @@ function paintSync() {
 // Snapshots rebuild the view; keep whatever someone is half way through typing.
 function render() {
   const keep = {};
-  for (const el of app.querySelectorAll('input[id]')) keep[el.id] = el.value;
+  for (const el of app.querySelectorAll('input[id], textarea[id]')) keep[el.id] = el.value;
   const focus = document.activeElement && app.contains(document.activeElement) ? document.activeElement.id : null;
 
   let kids;
@@ -1344,9 +1409,9 @@ function render() {
   fillCatlist();
 
   // Name, low-level and category fields show the saved value unless that field has focus.
-  for (const el of app.querySelectorAll('input[id]')) {
+  for (const el of app.querySelectorAll('input[id], textarea[id]')) {
     if (!(el.id in keep)) continue;
-    const savedField = el.id.startsWith('name-') || el.id.startsWith('min-') || el.id.startsWith('cat-') || el.id.startsWith('lv-');
+    const savedField = el.id.startsWith('name-') || el.id.startsWith('min-') || el.id.startsWith('cat-') || el.id.startsWith('lv-') || el.id.startsWith('rn-');
     if (!savedField || el.id === focus) el.value = keep[el.id];
   }
   if (focus) { const f = document.getElementById(focus); if (f) f.focus(); }
@@ -1360,7 +1425,7 @@ function render() {
 let shape = '';
 function shapeKey() {
   return JSON.stringify([S.view, S.kitView, S.editing, S.counting, S.armed, S.badKey, S.loaded, S.offline && !S.loaded, S.lastTake,
-    [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked, !!b.trailer, !!b.off]), S.readout,
+    [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked, !!b.trailer, !!b.off]), S.readout, S.readout !== null ? readState() : null,
     [...S.items].map(([id, it]) => [id, it.box, it.name, it.detail, it.unit, it.min, it.photo, it.cat, !!it.noRefill, !!it.liquid, it.liquid ? it.open : null, it.roll || null]),
     S.rollSetup,
     [...S.kits].map(([id, k]) => [id, k.name, k.lines]),

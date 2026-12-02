@@ -38,7 +38,7 @@
   }
 
   function empty() {
-    return { boxes: [], items: [], kits: [], cats: [], recent: [] };
+    return { boxes: [], items: [], kits: [], cats: [], recent: [], readout: null };
   }
 
   const CATS = { plumbing: 'Plumbing', electrical: 'Electrical', fixings: 'Fixings', sealants: 'Sealants',
@@ -92,7 +92,18 @@
       kits: Array.isArray(s.kits) ? s.kits : [],
       cats: Array.isArray(s.cats) ? s.cats : [],
       recent: Array.isArray(s.recent) ? s.recent : [],
+      readout: s.readout && typeof s.readout === 'object' ? s.readout : null,
     };
+  }
+
+  // The shared read-out: a Yes or No per item, a note per item and one overall
+  // note, for the week starting on the Monday in op.week. The first mark of a
+  // new week wipes the old one.
+  function readout(s, week) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(week))) throw new Error('read-out week "' + week + '" is not a date like 2026-11-30');
+    if (s.readout && s.readout.week > week) throw new Error('the read-out has moved on to the week of ' + s.readout.week + ': reload the page');
+    if (!s.readout || s.readout.week !== week) s.readout = { week, marks: {}, notes: {}, note: '' };
+    return s.readout;
   }
 
   // Applies one op to `state` in place and returns a line for the commit
@@ -227,6 +238,7 @@
       const it = findItem(s, op.id);
       s.items = s.items.filter(i => i.id !== op.id);
       for (const k of s.kits) k.lines = k.lines.filter(l => l.item !== op.id);
+      if (s.readout) { delete s.readout.marks[op.id]; delete s.readout.notes[op.id]; }
       return 'delete ' + it.name;
     },
 
@@ -331,6 +343,33 @@
       if (b.trailer) throw new Error('"' + b.name + '" is a trailer, so it cannot be taken off the trailer');
       if (op.off === true) b.off = true; else delete b.off;
       return b.name + (op.off === true ? ' off the trailer' : ' on the trailer');
+    },
+
+    // mark 'y' or 'n'; anything else clears the item's mark.
+    readMark(s, op) {
+      const r = readout(s, op.week);
+      const it = findItem(s, op.item);
+      if (op.mark === 'y' || op.mark === 'n') r.marks[it.id] = op.mark; else delete r.marks[it.id];
+      return 'read out ' + it.name + ': ' + (op.mark === 'y' ? 'yes' : op.mark === 'n' ? 'no' : 'cleared');
+    },
+
+    // With op.item, the note on that line; without, the overall note. Empty removes it.
+    readNote(s, op) {
+      const r = readout(s, op.week);
+      const t = String(op.text == null ? '' : op.text).trim();
+      if (op.item) {
+        const it = findItem(s, op.item);
+        if (t) r.notes[it.id] = t.slice(0, 200); else delete r.notes[it.id];
+        return 'read out note on ' + it.name + (t ? ': ' + t.slice(0, 200) : ' removed');
+      }
+      r.note = t.slice(0, 2000);
+      return t ? 'read out notes' : 'read out notes removed';
+    },
+
+    readClear(s, op) {
+      const r = readout(s, op.week);
+      s.readout = { week: r.week, marks: {}, notes: {}, note: '' };
+      return 'read out started again';
     },
 
     deleteBox(s, op) {
