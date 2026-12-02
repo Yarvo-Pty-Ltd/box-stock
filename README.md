@@ -53,6 +53,13 @@ All boxes lists it under Icons to make. To make one:
 `python tools/icons.py sheet art/icon-sheet.png` and `art art/box-art.png`
 rebuild the built-in icons and the box art from the Codex renders in `art/`.
 
+## Don't refill
+
+For stock that will not be bought again, tick Don't refill on the item under
+Edit items. The item stays in the box and still counts down, but it never
+shows as low or under Running low. At 0 it reads "Used up, no refill": delete
+it then, or untick the box if the item goes back on the order list.
+
 ## Box labels
 
 Each box page ends with a 90 x 50 mm label: the box art, the box name, the

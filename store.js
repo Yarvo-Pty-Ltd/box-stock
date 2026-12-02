@@ -121,6 +121,8 @@
       if ('name' in op) it.name = text(op.name, 'item name', 80);
       if ('min' in op) it.min = op.min === '' || op.min == null ? null : whole(op.min, 'low level');
       if ('cat' in op) it.cat = useCat(s, op.cat, op.at, notes);
+      // noRefill: once used up, the item is not restocked, so it never counts as low.
+      if ('noRefill' in op) { it.noRefill = op.noRefill === true; notes.push(it.noRefill ? 'do not refill' : 'refill again'); }
       return 'edit ' + it.name + (notes.length ? ' (' + notes.join(', ') + ')' : '');
     },
 

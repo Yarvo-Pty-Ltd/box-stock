@@ -81,6 +81,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--teal); outline-
 .item-sub { font: 400 12px/1.3 var(--font-ui); color: var(--ink-soft); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
 .chip { font: 600 10px/1 var(--font-ui); letter-spacing: .14em; text-transform: uppercase; padding: 5px 8px; background: var(--low-bg); color: var(--low); }
 .item.low { box-shadow: inset 3px 0 0 var(--low); }
+.chip.plain { background: var(--sand); color: var(--ink-soft); }
+.item.gone .item-name, .item.gone .qty { color: var(--ink-soft); }
+.edit-row .check { grid-column: 1 / -1; font-size: 13px; cursor: pointer; }
+.check input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--teal); }
 .stepper { display: flex; align-items: center; gap: 6px; flex: none; }
 .step { width: 54px; height: 54px; border: 1.5px solid var(--teal); border-radius: 0; background: transparent; color: var(--teal); font: 500 28px/1 var(--font-ui); display: grid; place-items: center; user-select: none; -webkit-user-select: none; }
 .step:active { background: var(--teal); color: #fff; }
@@ -225,7 +229,8 @@ const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const hasMin = it => it.min !== null && it.min !== undefined && it.min !== '';
 const queued = id => queue.reduce((s, o) => s + (o.id === id ? o.delta : 0), 0);
 const shownQty = id => Math.max(0, num(S.items.get(id)?.qty) + queued(id));
-const isLow = (id, it) => hasMin(it) && shownQty(id) <= num(it.min);
+// An item marked noRefill is not restocked when it runs out, so it is never low.
+const isLow = (id, it) => hasMin(it) && !it.noRefill && shownQty(id) <= num(it.min);
 const byName = (a, b) => String(a[1].name || '').localeCompare(String(b[1].name || ''), undefined, { numeric: true, sensitivity: 'base' });
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 const tagUrl = id => location.origin + location.pathname + '#box=' + encodeURIComponent(id) + '&k=' + encodeURIComponent(KEY);
@@ -930,12 +935,14 @@ function boxMeta(id) {
 function itemRow(id, it) {
   const q = shownQty(id);
   const low = isLow(id, it);
-  const sub = [it.unit || null, hasMin(it) ? 'low at ' + num(it.min) : null].filter(Boolean).join(' · ');
-  return h('li', { class: 'item' + (low ? ' low' : '') + (it.photo ? ' has-photo' : '') },
+  const sub = [it.unit || null, hasMin(it) && !it.noRefill ? 'low at ' + num(it.min) : null].filter(Boolean).join(' · ');
+  const gone = it.noRefill && q === 0;
+  return h('li', { class: 'item' + (low ? ' low' : '') + (gone ? ' gone' : '') + (it.photo ? ' has-photo' : '') },
     pic(id, it),
     h('div', { class: 'item-main' },
       h('div', { class: 'item-name', text: it.name }),
-      h('div', { class: 'item-sub' }, low ? h('span', { class: 'chip', text: 'Low' }) : null, sub || null)),
+      h('div', { class: 'item-sub' }, low ? h('span', { class: 'chip', text: 'Low' }) : null,
+        it.noRefill ? h('span', { class: 'chip plain', text: gone ? 'Used up, no refill' : 'No refill' }) : null, sub || null)),
     h('div', { class: 'stepper' },
       h('button', { class: 'step minus', type: 'button', 'aria-label': 'Take one ' + it.name, disabled: q <= 0, onclick: () => bump(id, -1), text: '−' }),
       h('output', { class: 'qty' + (queued(id) ? ' dirty' : ''), 'data-qty': id, text: q }),
@@ -963,6 +970,10 @@ function editRow(id, it) {
             if (added) say(catName(added) + ' has no icon yet. It is listed under Icons to make on All boxes.', 9000);
           }
         } })),
+    h('label', { class: 'check' },
+      h('input', { id: 'nr-' + id, type: 'checkbox', checked: !!it.noRefill,
+        onchange: e => act({ op: 'editItem', id, noRefill: e.target.checked }, 'Refill setting not saved') }),
+      'Don’t refill: once used up, leave it out of Running low'),
     h('div', { class: 'photo-row' },
       thumb(id, it),
       h('label', { class: 'btn small' }, it.photo ? 'Replace photo' : 'Add photo',
@@ -1058,6 +1069,11 @@ function paintQty(id) {
   const li = out.closest('.item');
   const it = S.items.get(id);
   if (li && it) li.classList.toggle('low', isLow(id, it));
+  if (li && it && it.noRefill) {
+    li.classList.toggle('gone', q === 0);
+    const chip = li.querySelector('.chip.plain');
+    if (chip) chip.textContent = q === 0 ? 'Used up, no refill' : 'No refill';
+  }
   const minus = li && li.querySelector('.minus');
   if (minus) minus.disabled = q <= 0;
 }
@@ -1101,7 +1117,7 @@ let shape = '';
 function shapeKey() {
   return JSON.stringify([S.view, S.kitView, S.editing, S.counting, S.armed, S.badKey, S.loaded, S.offline && !S.loaded, S.lastTake,
     [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked]),
-    [...S.items].map(([id, it]) => [id, it.box, it.name, it.unit, it.min, it.photo, it.cat]),
+    [...S.items].map(([id, it]) => [id, it.box, it.name, it.unit, it.min, it.photo, it.cat, !!it.noRefill]),
     [...S.kits].map(([id, k]) => [id, k.name, k.lines]),
     [...S.cats].map(([id, c]) => [id, c.name, c.needsIcon]), [...iconState].filter(([, v]) => v === 'ok')]);
 }
