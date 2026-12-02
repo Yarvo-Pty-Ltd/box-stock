@@ -78,6 +78,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--teal); outline-
 .item { display: flex; align-items: center; gap: 12px; padding: 14px 12px 14px 18px; min-height: 84px; }
 .item-main { flex: 1; min-width: 0; }
 .item-name { font: 400 20px/1.2 var(--font-display); overflow-wrap: break-word; }
+.item-detail { font: 400 13px/1.3 var(--font-ui); color: var(--ink-soft); margin-top: 2px; overflow-wrap: break-word; }
 .item-sub { font: 400 12px/1.3 var(--font-ui); color: var(--ink-soft); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
 .chip { font: 600 10px/1 var(--font-ui); letter-spacing: .14em; text-transform: uppercase; padding: 5px 8px; background: var(--low-bg); color: var(--low); }
 .item.low { box-shadow: inset 3px 0 0 var(--low); }
@@ -1047,6 +1048,7 @@ function itemRow(id, it) {
     pic(id, it),
     h('div', { class: 'item-main' },
       h('div', { class: 'item-name', text: it.name }),
+      it.detail ? h('div', { class: 'item-detail', text: it.detail }) : null,
       h('div', { class: 'item-sub' }, low ? h('span', { class: 'chip', text: onTrailer(it) ? (num(it.min) - q) + ' missing' : 'Low' }) : null,
         it.noRefill ? h('span', { class: 'chip plain', text: gone ? 'Used up, no refill' : 'No refill' }) : null, sub || null)),
     h('div', { class: 'stepper' },
@@ -1072,6 +1074,7 @@ function rollRow(id, it, low) {
     pic(id, it),
     h('div', { class: 'item-main' },
       h('div', { class: 'item-name', text: it.name }),
+      it.detail ? h('div', { class: 'item-detail', text: it.detail }) : null,
       h('div', { class: 'item-sub' }, low ? h('span', { class: 'chip', text: 'Low' }) : null, sub)),
     h('div', { class: 'metres' }, h('span', { class: 'unit', text: '≈' }), h('output', { class: 'qty', 'data-qty': id, text: num(it.qty) }), h('span', { class: 'unit', text: 'm' })),
     h('form', { class: 'measure', novalidate: true, onsubmit: e => { e.preventDefault(); measure(); } },
@@ -1152,6 +1155,8 @@ function editRow(id, it) {
   return h('li', { class: 'edit-row' },
     h('input', { class: 'field', id: 'name-' + id, type: 'text', value: it.name, 'aria-label': 'Item name',
       onchange: e => { const v = e.target.value.trim(); if (v && v !== it.name) act({ op: 'editItem', id, name: v }, 'Name not saved'); } }),
+    h('input', { class: 'field', id: 'detail-' + id, type: 'text', value: it.detail || '', placeholder: 'Model or detail (optional)', 'aria-label': 'Detail of ' + it.name,
+      onchange: e => { const v = e.target.value.trim(); if (v !== (it.detail || '')) act({ op: 'editItem', id, detail: v }, 'Detail not saved'); } }),
     h('label', null, onTrailer(it) ? 'Should have' : 'Low at',
       h('input', { id: 'min-' + id, type: 'number', inputmode: 'numeric', min: '0', step: '1', value: hasMin(it) ? String(num(it.min)) : '',
         onchange: e => { const r = e.target.value.trim(); act({ op: 'editItem', id, min: r === '' ? '' : Math.max(0, Math.floor(num(r))) }, 'Low level not saved'); } }),
@@ -1329,7 +1334,7 @@ let shape = '';
 function shapeKey() {
   return JSON.stringify([S.view, S.kitView, S.editing, S.counting, S.armed, S.badKey, S.loaded, S.offline && !S.loaded, S.lastTake,
     [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked, !!b.trailer]), S.readout,
-    [...S.items].map(([id, it]) => [id, it.box, it.name, it.unit, it.min, it.photo, it.cat, !!it.noRefill, !!it.liquid, it.liquid ? it.open : null, it.roll || null]),
+    [...S.items].map(([id, it]) => [id, it.box, it.name, it.detail, it.unit, it.min, it.photo, it.cat, !!it.noRefill, !!it.liquid, it.liquid ? it.open : null, it.roll || null]),
     S.rollSetup,
     [...S.kits].map(([id, k]) => [id, k.name, k.lines]),
     [...S.cats].map(([id, c]) => [id, c.name, c.needsIcon]), [...iconState].filter(([, v]) => v === 'ok')]);

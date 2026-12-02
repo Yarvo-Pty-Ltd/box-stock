@@ -141,6 +141,12 @@
       const it = findItem(s, op.id);
       const notes = [];
       if ('name' in op) it.name = text(op.name, 'item name', 80);
+      // detail: a model number or other small print kept out of the name; empty removes it.
+      if ('detail' in op) {
+        const d = String(op.detail == null ? '' : op.detail).trim().slice(0, 80);
+        if (d) it.detail = d; else delete it.detail;
+        notes.push(d ? 'detail ' + d : 'no detail');
+      }
       if ('min' in op) it.min = op.min === '' || op.min == null ? null : whole(op.min, 'low level');
       if ('cat' in op) it.cat = useCat(s, op.cat, op.at, notes);
       // noRefill: once used up, the item is not restocked, so it never counts as low.
