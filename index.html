@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en-AU">
 <head>
 <meta charset="utf-8">
@@ -84,6 +84,15 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--teal); outline-
 .chip.plain { background: var(--sand); color: var(--ink-soft); }
 .item.gone .item-name, .item.gone .qty { color: var(--ink-soft); }
 .edit-row .check { grid-column: 1 / -1; font-size: 13px; cursor: pointer; }
+/* Liquid items: one slider per open bottle under the row, full width for gloved fingers. */
+.item.liquid { flex-wrap: wrap; }
+.bottles { flex-basis: 100%; display: grid; gap: 4px; }
+.item.has-photo .bottles { grid-column: 1 / -1; }
+.bottle { display: grid; grid-template-columns: 52px minmax(0, 1fr) 96px; gap: 10px; align-items: center; font: 400 12px/1.2 var(--font-ui); color: var(--ink-soft); }
+.bottle input[type="range"] { width: 100%; height: 40px; margin: 0; accent-color: var(--teal); }
+.bottle output { justify-self: end; font: 400 20px/1 var(--font-display); color: var(--ink); text-align: right; font-variant-numeric: lining-nums tabular-nums; }
+.bottle .btn { justify-self: stretch; padding-inline: 8px; }
+.bottles .open-new { justify-self: start; margin-top: 4px; }
 .check input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--teal); }
 .stepper { display: flex; align-items: center; gap: 6px; flex: none; }
 .step { width: 54px; height: 54px; border: 1.5px solid var(--teal); border-radius: 0; background: transparent; color: var(--teal); font: 500 28px/1 var(--font-ui); display: grid; place-items: center; user-select: none; -webkit-user-select: none; }
@@ -229,8 +238,10 @@ const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const hasMin = it => it.min !== null && it.min !== undefined && it.min !== '';
 const queued = id => queue.reduce((s, o) => s + (o.id === id ? o.delta : 0), 0);
 const shownQty = id => Math.max(0, num(S.items.get(id)?.qty) + queued(id));
+// A liquid's stock is its sealed bottles plus the open ones' levels in tenths.
+const shownTotal = (id, it) => (it.liquid ? Math.round((shownQty(id) + (it.open || []).reduce((t, b) => t + num(b.level), 0) / 10) * 10) / 10 : shownQty(id));
 // An item marked noRefill is not restocked when it runs out, so it is never low.
-const isLow = (id, it) => hasMin(it) && !it.noRefill && shownQty(id) <= num(it.min);
+const isLow = (id, it) => hasMin(it) && !it.noRefill && shownTotal(id, it) <= num(it.min);
 const byName = (a, b) => String(a[1].name || '').localeCompare(String(b[1].name || ''), undefined, { numeric: true, sensitivity: 'base' });
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 const tagUrl = id => location.origin + location.pathname + '#box=' + encodeURIComponent(id) + '&k=' + encodeURIComponent(KEY);
@@ -824,7 +835,7 @@ function listView() {
       h('ul', { class: 'lowlist' }, low.map(([id, it]) => h('li', null,
         h('a', { href: '#box=' + encodeURIComponent(it.box) },
           h('span', { class: 'what' }, it.name, h('small', { text: S.boxes.get(it.box).name })),
-          h('span', { class: 'n', text: shownQty(id) + ' / ' + num(it.min) })))))));
+          h('span', { class: 'n', text: shownTotal(id, it) + ' / ' + num(it.min) })))))));
   }
 
   const kits = [...S.kits].sort(byName);
@@ -886,7 +897,7 @@ function boxView(id) {
     out.push(h('div', { class: 'banner', text: 'Count what is in the box and type each number. Saving sets every count and marks the box checked today.' }));
     out.push(h('ul', { class: 'list' }, its.map(([iid, it]) => h('li', { class: 'count-row' },
       pic(iid, it),
-      h('div', { class: 'item-main' }, h('div', { class: 'item-name', text: it.name }), h('div', { class: 'item-sub', text: 'was ' + shownQty(iid) + (it.unit ? ' ' + it.unit : '') })),
+      h('div', { class: 'item-main' }, h('div', { class: 'item-name', text: it.name }), h('div', { class: 'item-sub', text: 'was ' + shownQty(iid) + (it.liquid ? ' sealed, open bottles not counted here' : it.unit ? ' ' + it.unit : '') })),
       h('input', { id: 'count-' + iid, type: 'number', inputmode: 'numeric', min: '0', step: '1', value: String(shownQty(iid)), 'aria-label': 'Count of ' + it.name })))));
     out.push(h('div', { class: 'row' },
       h('button', { class: 'btn primary', type: 'button', text: 'Save count', onclick: () => saveCount(id) }),
@@ -935,9 +946,11 @@ function boxMeta(id) {
 function itemRow(id, it) {
   const q = shownQty(id);
   const low = isLow(id, it);
-  const sub = [it.unit || null, hasMin(it) && !it.noRefill ? 'low at ' + num(it.min) : null].filter(Boolean).join(' · ');
-  const gone = it.noRefill && q === 0;
-  return h('li', { class: 'item' + (low ? ' low' : '') + (gone ? ' gone' : '') + (it.photo ? ' has-photo' : '') },
+  const open = it.liquid ? it.open || [] : [];
+  const sub = [it.liquid ? 'sealed' + (open.length ? ' · ' + open.length + ' open' : '') : it.unit || null,
+    hasMin(it) && !it.noRefill ? 'low at ' + num(it.min) : null].filter(Boolean).join(' · ');
+  const gone = it.noRefill && q === 0 && !open.length;
+  return h('li', { class: 'item' + (low ? ' low' : '') + (gone ? ' gone' : '') + (it.photo ? ' has-photo' : '') + (it.liquid ? ' liquid' : '') },
     pic(id, it),
     h('div', { class: 'item-main' },
       h('div', { class: 'item-name', text: it.name }),
@@ -946,7 +959,33 @@ function itemRow(id, it) {
     h('div', { class: 'stepper' },
       h('button', { class: 'step minus', type: 'button', 'aria-label': 'Take one ' + it.name, disabled: q <= 0, onclick: () => bump(id, -1), text: '−' }),
       h('output', { class: 'qty' + (queued(id) ? ' dirty' : ''), 'data-qty': id, text: q }),
-      h('button', { class: 'step plus', type: 'button', 'aria-label': 'Add one ' + it.name, onclick: () => bump(id, 1), text: '+' })));
+      h('button', { class: 'step plus', type: 'button', 'aria-label': 'Add one ' + it.name, onclick: () => bump(id, 1), text: '+' })),
+    it.liquid ? bottles(id, it, open, q) : null);
+}
+
+// One slider per open bottle, in tenths judged by eye. Dragging shows the
+// level at once; letting go saves it.
+function bottles(id, it, open, sealed) {
+  const pct = n => (n === 0 ? 'Empty' : n * 10 + '%');
+  return h('div', { class: 'bottles' },
+    open.map((b, i) => {
+      const out = h('output', { text: pct(num(b.level)) });
+      return h('div', { class: 'bottle' + (num(b.level) === 0 ? ' dry' : '') },
+        h('span', { text: 'Open ' + (i + 1) }),
+        h('input', { id: 'lv-' + id + '-' + b.id, type: 'range', min: '0', max: '10', step: '1', value: String(num(b.level)),
+          'aria-label': it.name + ', open bottle ' + (i + 1) + ', tenths full',
+          oninput: e => { out.textContent = pct(Number(e.target.value)); },
+          onchange: e => act({ op: 'setLevel', id, bottle: b.id, level: Number(e.target.value) }, 'Level not saved') }),
+        // An empty bottle swaps its level for Bin it, so every slider keeps one width.
+        num(b.level) === 0 ? h('button', { class: 'btn small danger' + (S.armed === 'bin:' + b.id ? ' armed' : ''), type: 'button',
+          text: S.armed === 'bin:' + b.id ? 'Tap again' : 'Bin it', 'aria-label': 'Bin empty bottle ' + (i + 1) + ' of ' + it.name,
+          onclick: () => { if (arm('bin:' + b.id)) act({ op: 'binBottle', id, bottle: b.id }, 'Bottle not binned'); } }) : out);
+    }),
+    h('button', { class: 'btn small open-new', type: 'button', disabled: sealed < 1, text: sealed < 1 ? 'No sealed bottle to open' : 'Open a bottle',
+      onclick: () => {
+        if (queued(id)) { drain(); say('Saving the last taps first. Tap Open a bottle again in a moment.'); return; }
+        act({ op: 'openBottle', id, newId: 'b' + rid() }, 'Bottle not opened');
+      } }));
 }
 
 function editRow(id, it) {
@@ -974,6 +1013,10 @@ function editRow(id, it) {
       h('input', { id: 'nr-' + id, type: 'checkbox', checked: !!it.noRefill,
         onchange: e => act({ op: 'editItem', id, noRefill: e.target.checked }, 'Refill setting not saved') }),
       'Don’t refill: once used up, leave it out of Running low'),
+    h('label', { class: 'check' },
+      h('input', { id: 'lq-' + id, type: 'checkbox', checked: !!it.liquid,
+        onchange: e => act({ op: 'editItem', id, liquid: e.target.checked }, 'Liquid setting not saved') }),
+      'Liquid: the count is sealed bottles, and each open bottle gets a level slider'),
     h('div', { class: 'photo-row' },
       thumb(id, it),
       h('label', { class: 'btn small' }, it.photo ? 'Replace photo' : 'Add photo',
@@ -1070,9 +1113,10 @@ function paintQty(id) {
   const it = S.items.get(id);
   if (li && it) li.classList.toggle('low', isLow(id, it));
   if (li && it && it.noRefill) {
-    li.classList.toggle('gone', q === 0);
+    const gone = q === 0 && !(it.liquid && (it.open || []).length);
+    li.classList.toggle('gone', gone);
     const chip = li.querySelector('.chip.plain');
-    if (chip) chip.textContent = q === 0 ? 'Used up, no refill' : 'No refill';
+    if (chip) chip.textContent = gone ? 'Used up, no refill' : 'No refill';
   }
   const minus = li && li.querySelector('.minus');
   if (minus) minus.disabled = q <= 0;
@@ -1102,7 +1146,7 @@ function render() {
   // Name, low-level and category fields show the saved value unless that field has focus.
   for (const el of app.querySelectorAll('input[id]')) {
     if (!(el.id in keep)) continue;
-    const savedField = el.id.startsWith('name-') || el.id.startsWith('min-') || el.id.startsWith('cat-');
+    const savedField = el.id.startsWith('name-') || el.id.startsWith('min-') || el.id.startsWith('cat-') || el.id.startsWith('lv-');
     if (!savedField || el.id === focus) el.value = keep[el.id];
   }
   if (focus) { const f = document.getElementById(focus); if (f) f.focus(); }
@@ -1117,7 +1161,7 @@ let shape = '';
 function shapeKey() {
   return JSON.stringify([S.view, S.kitView, S.editing, S.counting, S.armed, S.badKey, S.loaded, S.offline && !S.loaded, S.lastTake,
     [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked]),
-    [...S.items].map(([id, it]) => [id, it.box, it.name, it.unit, it.min, it.photo, it.cat, !!it.noRefill]),
+    [...S.items].map(([id, it]) => [id, it.box, it.name, it.unit, it.min, it.photo, it.cat, !!it.noRefill, !!it.liquid, it.liquid ? it.open : null]),
     [...S.kits].map(([id, k]) => [id, k.name, k.lines]),
     [...S.cats].map(([id, c]) => [id, c.name, c.needsIcon]), [...iconState].filter(([, v]) => v === 'ok')]);
 }

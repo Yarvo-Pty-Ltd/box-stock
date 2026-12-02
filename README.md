@@ -60,6 +60,19 @@ Edit items. The item stays in the box and still counts down, but it never
 shows as low or under Running low. At 0 it reads "Used up, no refill": delete
 it then, or untick the box if the item goes back on the order list.
 
+## Liquids
+
+For bottles that get part used, such as PVC priming fluid, tick Liquid on the
+item under Edit items. The stepper then counts sealed bottles, and the row
+gets Open a bottle, which takes one sealed bottle and adds it as open and
+full. Each open bottle has its own slider in tenths, so two open bottles show
+as two sliders: judge each by eye and let go to save. A bottle slid to empty
+shows Bin it (tap twice).
+
+Running low counts sealed bottles plus the open levels: 1 sealed with open
+bottles at 30% and 20% is 1.5 bottles. Count box sets the sealed count only;
+set the open bottles with their sliders.
+
 ## Box labels
 
 Each box page ends with a 90 x 50 mm label: the box art, the box name, the

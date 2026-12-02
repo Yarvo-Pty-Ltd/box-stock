@@ -63,6 +63,15 @@
     return k;
   }
 
+  function bottle(it, id) {
+    const b = (it.open || []).find(x => x.id === id);
+    if (!b) throw new Error('no open bottle "' + id + '" of ' + it.name + ': it may have been binned');
+    return b;
+  }
+  const levels = it => (it.open || []).map(b => b.level + '/10').join(', ') || 'none';
+  // Sealed bottles plus the open ones' levels, in bottles: 1 sealed, 5/10 and 2/10 open is 1.7.
+  const liquidTotal = it => num(it.qty) + (it.open || []).reduce((t, b) => t + num(b.level), 0) / 10;
+
   const newIdOk = (id, prefix) => new RegExp('^' + prefix + '[0-9a-z]{6,16}$').test(String(id));
 
   function normalise(state) {
@@ -123,7 +132,44 @@
       if ('cat' in op) it.cat = useCat(s, op.cat, op.at, notes);
       // noRefill: once used up, the item is not restocked, so it never counts as low.
       if ('noRefill' in op) { it.noRefill = op.noRefill === true; notes.push(it.noRefill ? 'do not refill' : 'refill again'); }
+      // liquid: qty counts sealed bottles and `open` holds each open bottle's level.
+      if ('liquid' in op) {
+        it.liquid = op.liquid === true;
+        if (it.liquid && !Array.isArray(it.open)) it.open = [];
+        notes.push(it.liquid ? 'liquid, sealed bottles plus open levels' : 'counted whole');
+      }
       return 'edit ' + it.name + (notes.length ? ' (' + notes.join(', ') + ')' : '');
+    },
+
+    // Takes one sealed bottle and adds it to the open ones, full.
+    openBottle(s, op) {
+      const it = findItem(s, op.id);
+      if (!it.liquid) throw new Error(it.name + ' is not set up as a liquid: tick Liquid under Edit items');
+      if (num(it.qty) < 1) throw new Error('no sealed ' + it.name + ' left to open');
+      if (!newIdOk(op.newId, 'b') || (it.open || []).some(b => b.id === op.newId)) throw new Error('bottle id "' + op.newId + '" is not usable');
+      it.qty = num(it.qty) - 1;
+      it.open = [...(it.open || []), { id: op.newId, level: 10 }];
+      it.updated = op.at;
+      return it.name + ': opened a bottle, ' + it.qty + ' sealed, open ' + levels(it);
+    },
+
+    // level is in tenths of a bottle, 0 to 10, judged by eye.
+    setLevel(s, op) {
+      const it = findItem(s, op.id);
+      const b = bottle(it, op.bottle);
+      const n = Number(op.level);
+      if (!Number.isInteger(n) || n < 0 || n > 10) throw new Error('level ' + op.level + ' is not a whole number of tenths from 0 to 10');
+      b.level = n;
+      it.updated = op.at;
+      return it.name + ': open ' + levels(it);
+    },
+
+    binBottle(s, op) {
+      const it = findItem(s, op.id);
+      bottle(it, op.bottle);
+      it.open = it.open.filter(b => b.id !== op.bottle);
+      it.updated = op.at;
+      return it.name + ': binned a bottle, open ' + levels(it);
     },
 
     // Sent by the page once a recorded category's icon file loads.
@@ -280,7 +326,7 @@
     }
   }
 
-  const api = { apply, commit, empty, normalise, slug, num, CATS };
+  const api = { apply, commit, empty, normalise, slug, num, CATS, liquidTotal };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.BoxStore = api;
 })(this);
