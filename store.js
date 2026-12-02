@@ -256,7 +256,8 @@
       b.checked = op.at;
       if (b.trailer) {
         const missing = s.items.filter(i => i.box === b.id && i.min != null && num(i.qty) < num(i.min))
-          .map(i => (num(i.min) - num(i.qty)) + ' ' + i.name);
+          .map(i => (num(i.min) - num(i.qty)) + ' ' + i.name)
+          .concat(s.boxes.filter(x => x.off && !x.trailer).map(x => 'box ' + x.name));
         return 'trailer check ' + b.name + ': ' + (missing.length ? 'missing ' + missing.join(', ') : 'all tools on');
       }
       return 'stocktake ' + b.name + (changes.length ? ': ' + changes.join(', ') : ': all counts right');
@@ -321,6 +322,15 @@
         parts.push(it.name + ' +' + n + ' = ' + it.qty);
       }
       return 'put back kit ' + k.name + ': ' + (parts.join(', ') || 'nothing');
+    },
+
+    // A box rides on the trailer unless marked off. It is not one of the
+    // trailer's tools, but the trailer check names every box that is off.
+    setBoxOff(s, op) {
+      const b = findBox(s, op.box);
+      if (b.trailer) throw new Error('"' + b.name + '" is a trailer, so it cannot be taken off the trailer');
+      if (op.off === true) b.off = true; else delete b.off;
+      return b.name + (op.off === true ? ' off the trailer' : ' on the trailer');
     },
 
     deleteBox(s, op) {

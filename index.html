@@ -145,6 +145,7 @@ a.btn { text-decoration: none; }
 .tick { width: 26px; height: 26px; box-sizing: border-box; border: 1.5px solid var(--line-hard); display: grid; place-items: center; color: #fff; font: 600 16px/1 var(--font-ui); }
 .readrow.on .tick { background: var(--teal); border-color: var(--teal); }
 .readrow.on .readname, .readrow.on .readqty { color: var(--ink-soft); }
+.readrow.off .readqty { color: var(--low); }
 .lowlist li + li { border-top: 1px solid var(--line); }
 .lowlist a { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; text-decoration: none; color: inherit; padding: 12px 0; }
 .lowlist .what { min-width: 0; overflow-wrap: anywhere; font: 400 18px/1.25 var(--font-display); }
@@ -272,6 +273,9 @@ const shownTotal = (id, it) => (it.liquid ? Math.round((shownQty(id) + (it.open 
 // On a trailer, min is how many should be there, so one fewer is missing.
 const onTrailer = it => !!S.boxes.get(it.box)?.trailer;
 const isLow = (id, it) => hasMin(it) && !it.noRefill && (onTrailer(it) ? shownTotal(id, it) < num(it.min) : shownTotal(id, it) <= num(it.min));
+// Every box rides on the trailer unless marked off. Only counts once a trailer exists.
+const hasTrailer = () => [...S.boxes.values()].some(b => b.trailer);
+const boxesOff = () => hasTrailer() ? sortedBoxes().filter(([, b]) => b.off && !b.trailer) : [];
 const byName = (a, b) => String(a[1].name || '').localeCompare(String(b[1].name || ''), undefined, { numeric: true, sensitivity: 'base' });
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 const tagUrl = id => location.origin + location.pathname + '#box=' + encodeURIComponent(id) + '&k=' + encodeURIComponent(KEY);
@@ -817,8 +821,9 @@ async function saveCount(boxId) {
     S.counting = false;
     render();
     if (!S.boxes.get(boxId)?.trailer) { say('Count saved.'); return; }
-    const missing = itemsIn(boxId).filter(([iid, it]) => isLow(iid, it)).map(([iid, it]) => (num(it.min) - shownQty(iid)) + ' ' + it.name);
-    say(missing.length ? 'Missing: ' + missing.join(', ') + '.' : 'All tools on the trailer.', 12000);
+    const missing = boxesOff().map(([, b]) => b.name)
+      .concat(itemsIn(boxId).filter(([iid, it]) => isLow(iid, it)).map(([iid, it]) => (num(it.min) - shownQty(iid)) + ' ' + it.name));
+    say(missing.length ? 'Missing: ' + missing.join(', ') + '.' : 'All boxes and tools on the trailer.', 12000);
   }
 }
 
@@ -865,13 +870,20 @@ function listView() {
   const flagged = [...S.items].filter(([id, it]) => S.boxes.has(it.box) && isLow(id, it)).sort(byName);
   const missing = flagged.filter(([, it]) => onTrailer(it));
   const low = flagged.filter(([, it]) => !onTrailer(it));
-  if (missing.length) {
+  const off = boxesOff();
+  if (missing.length || off.length) {
+    const trailerId = sortedBoxes().find(([, b]) => b.trailer)[0];
     out.push(h('section', { class: 'panel' },
       h('h2', { text: 'Missing from the trailer' }),
-      h('ul', { class: 'lowlist' }, missing.map(([id, it]) => h('li', null,
-        h('a', { href: '#box=' + encodeURIComponent(it.box) },
-          h('span', { class: 'what' }, it.name, h('small', { text: S.boxes.get(it.box).name })),
-          h('span', { class: 'n', text: shownQty(id) + ' of ' + num(it.min) })))))));
+      h('ul', { class: 'lowlist' },
+        off.map(([bid, b]) => h('li', null,
+          h('a', { href: '#box=' + encodeURIComponent(trailerId) },
+            h('span', { class: 'what' }, b.name, h('small', { text: 'Box' })),
+            h('span', { class: 'n', text: 'Off' })))),
+        missing.map(([id, it]) => h('li', null,
+          h('a', { href: '#box=' + encodeURIComponent(it.box) },
+            h('span', { class: 'what' }, it.name, h('small', { text: S.boxes.get(it.box).name })),
+            h('span', { class: 'n', text: shownQty(id) + ' of ' + num(it.min) })))))));
   }
   if (low.length) {
     out.push(h('section', { class: 'panel' },
@@ -899,7 +911,7 @@ function listView() {
   if (boxes.length) {
     out.push(h('ul', { class: 'list' }, boxes.map(([id, b]) => {
       const its = itemsIn(id);
-      const lowN = its.filter(([iid, it]) => isLow(iid, it)).length;
+      const lowN = its.filter(([iid, it]) => isLow(iid, it)).length + (b.trailer ? boxesOff().length : 0);
       return h('li', null, h('a', { class: 'boxlink', href: '#box=' + encodeURIComponent(id) },
         h('div', null, h('div', { class: 'name', text: b.name }),
           h('div', { class: 'item-sub' }, (b.trailer ? 'trailer · ' + plural(its.length, 'tool', 'tools') : plural(its.length, 'item', 'items')) + (b.checked ? ' · checked ' + ago(b.checked) : ''),
@@ -964,6 +976,20 @@ function boxView(id) {
     out.push(trailer
       ? h('div', { class: 'panel empty' }, artImg(TRAILER_ART), h('strong', { text: 'No tools on this trailer yet' }), 'Tap Edit items to list each tool and how many should go to site.')
       : h('div', { class: 'panel empty' }, artImg(), h('strong', { text: 'Nothing in this box yet' }), 'Tap Edit items to list what lives in it.'));
+  }
+
+  if (trailer && !S.editing) {
+    const others = sortedBoxes().filter(([, b]) => !b.trailer);
+    const offN = others.filter(([, b]) => b.off).length;
+    if (others.length) out.push(h('section', { class: 'panel readbox' },
+      h('h2', null, 'Boxes on the trailer', h('span', { class: 'readn', text: (others.length - offN) + ' of ' + others.length })),
+      h('p', { text: 'Every box should be on before going to site. Tap a box when it comes off or goes back on. Boxes are not counted as trailer tools.' }),
+      h('ul', { class: 'readlist' }, others.map(([bid, b]) => h('li', null,
+        h('button', { type: 'button', id: 'onTrailer-' + bid, class: 'readrow' + (b.off ? ' off' : ' on'), 'aria-pressed': String(!b.off),
+          onclick: () => act({ op: 'setBoxOff', box: bid, off: !b.off }, b.off ? 'Not put back on' : 'Not taken off') },
+          h('span', { class: 'tick', 'aria-hidden': 'true', text: b.off ? '' : '✓' }),
+          h('span', { class: 'readname', text: b.name }),
+          h('span', { class: 'readqty', text: b.off ? 'Off' : 'On' })))))));
   }
 
   if (S.editing) {
@@ -1334,7 +1360,7 @@ function render() {
 let shape = '';
 function shapeKey() {
   return JSON.stringify([S.view, S.kitView, S.editing, S.counting, S.armed, S.badKey, S.loaded, S.offline && !S.loaded, S.lastTake,
-    [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked, !!b.trailer]), S.readout,
+    [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked, !!b.trailer, !!b.off]), S.readout,
     [...S.items].map(([id, it]) => [id, it.box, it.name, it.detail, it.unit, it.min, it.photo, it.cat, !!it.noRefill, !!it.liquid, it.liquid ? it.open : null, it.roll || null]),
     S.rollSetup,
     [...S.kits].map(([id, k]) => [id, k.name, k.lines]),
