@@ -147,6 +147,10 @@ a.btn { text-decoration: none; }
 .readrow.on .readname, .readrow.on .readqty { color: var(--ink-soft); }
 .readrow.off .readqty { color: var(--low); }
 .readline { padding: 12px 0; }
+.togchip { min-height: 44px; padding: 0 16px; border: 1.5px solid var(--teal); border-radius: 22px; background: var(--page); color: var(--teal); font: 600 14px/1 var(--font-ui); cursor: pointer; }
+.togchip[aria-pressed="true"] { background: var(--teal); color: #fff; }
+.togchip:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.readall { margin: 0; color: var(--ink-soft); }
 .readtop { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; }
 .readtop .yn { grid-column: 1 / -1; display: flex; gap: 8px; justify-content: flex-end; }
 .yn button { min-width: 88px; min-height: 44px; padding: 0 14px; border: 1.5px solid var(--line-hard); background: var(--page); color: var(--ink); font: 600 14px/1 var(--font-ui); border-radius: 3px; cursor: pointer; }
@@ -1078,6 +1082,11 @@ function queueRead(op) {
   sendTimer = setTimeout(drain, 700);
 }
 
+// Hide Yes is a per-phone view setting, so it lives in localStorage, not stock.json.
+const HIDE_YES = 'box-stock-hide-yes';
+let hideYes = false;
+try { hideYes = localStorage.getItem(HIDE_YES) === '1'; } catch {}
+
 function readoutView(only) {
   const ids = only ? (S.boxes.has(only) ? [only] : []) : sortedBoxes().map(([id]) => id);
   const all = ids.flatMap(b => itemsIn(b).map(([iid]) => iid));
@@ -1092,6 +1101,10 @@ function readoutView(only) {
     anything ? h('button', { class: 'btn danger' + (S.armed === 'readclear' ? ' armed' : ''), type: 'button', text: S.armed === 'readclear' ? 'Tap again to clear' : 'Start again',
       onclick: () => { if (arm('readclear')) queueRead({ op: 'readClear' }); } }) : null, only ? 'One box' : 'Every box')];
   if (!all.length) return [...out, h('div', { class: 'panel empty' }, h('strong', { text: 'Nothing to read out' }), 'Add items to a box first.')];
+  const yesN = all.filter(i => rs.marks[i] === 'y').length;
+  out.push(h('div', { class: 'row' }, h('button', { type: 'button', class: 'togchip', id: 'hideYes', 'aria-pressed': String(hideYes),
+    text: (hideYes ? '✓ ' : '') + 'Hide Yes' + (yesN ? ' (' + yesN + ')' : ''),
+    onclick: () => { hideYes = !hideYes; try { localStorage.setItem(HIDE_YES, hideYes ? '1' : '0'); } catch {} render(); } })));
   out.push(h('div', { class: 'banner', text: 'One person reads each line aloud. The other checks it against what is really there: Yes if it matches, No if it does not, and say what is wrong in the note. Every phone sees the same marks and notes, and they clear each Monday. A wrong count is fixed on the box page.' }));
   for (const b of ids) {
     const its = itemsIn(b);
@@ -1099,7 +1112,8 @@ function readoutView(only) {
     const n = its.filter(([iid]) => rs.marks[iid]).length;
     out.push(h('section', { class: 'panel readbox' },
       h('h2', null, S.boxes.get(b).name, h('span', { class: 'readn', text: n + ' of ' + its.length })),
-      h('ul', { class: 'readlist' }, its.map(([iid, it]) => {
+      hideYes && its.every(([iid]) => rs.marks[iid] === 'y') ? h('p', { class: 'readall', text: 'Every line Yes.' }) : null,
+      h('ul', { class: 'readlist' }, its.filter(([iid]) => !(hideYes && rs.marks[iid] === 'y')).map(([iid, it]) => {
         const mk = rs.marks[iid];
         const set = v => queueRead({ op: 'readMark', item: iid, mark: mk === v ? null : v });
         return h('li', { class: 'readline' + (mk === 'y' ? ' yes' : mk === 'n' ? ' no' : ''), 'data-item': iid },
@@ -1425,7 +1439,7 @@ function render() {
 let shape = '';
 function shapeKey() {
   return JSON.stringify([S.view, S.kitView, S.editing, S.counting, S.armed, S.badKey, S.loaded, S.offline && !S.loaded, S.lastTake,
-    [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked, !!b.trailer, !!b.off]), S.readout, S.readout !== null ? readState() : null,
+    [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked, !!b.trailer, !!b.off]), S.readout, S.readout !== null ? readState() : null, hideYes,
     [...S.items].map(([id, it]) => [id, it.box, it.name, it.detail, it.unit, it.min, it.photo, it.cat, !!it.noRefill, !!it.liquid, it.liquid ? it.open : null, it.roll || null]),
     S.rollSetup,
     [...S.kits].map(([id, k]) => [id, k.name, k.lines]),
