@@ -1,7 +1,8 @@
-"""Cut Codex renders into the category icons and box art the page shows.
+﻿"""Cut Codex renders into the category icons and box art the page shows.
 
     python tools/icons.py sheet art/icon-sheet.png   the nine built-in icons, 3 x 3 sheet
     python tools/icons.py art art/box-art.png        assets/box-art.png, white ground made clear
+    python tools/icons.py art art/trailer-art.png    assets/trailer-art.png, the same way
     python tools/icons.py one <render.png> <key>     one icon for a recorded category
 
 Run from the box-stock folder. The sheet order matches CATS in store.js.
@@ -60,7 +61,7 @@ def art(path):
     filled = ImageChops.difference(im, Image.new("RGB", im.size, marker)).convert("L").point(lambda v: 255 if v == 0 else 0)
     rgba = im.convert("RGBA")
     rgba.paste((255, 255, 255, 0), mask=filled)
-    write(ROOT / "assets" / "box-art.png", rgba.quantize(128, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE))
+    write(ROOT / "assets" / Path(path).name, rgba.quantize(128, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE))
 
 
 # Sizes come from the bytes in memory: on Google Drive a stat straight after a

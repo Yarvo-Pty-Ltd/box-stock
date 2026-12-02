@@ -116,9 +116,12 @@
       let id = base;
       for (let n = 2; ids.has(id); n++) id = base + '-' + n;
       const order = s.boxes.reduce((m, b) => Math.max(m, num(b.order)), 0) + 1;
-      s.boxes.push({ id, name, order });
+      // A trailer holds tools that go to site. Its items' `min` is how many should
+      // be on it, and one fewer is missing (a box flags low AT its min).
+      const trailer = op.trailer === true;
+      s.boxes.push(trailer ? { id, name, order, trailer } : { id, name, order });
       op.result = id;
-      return 'add box ' + name;
+      return (trailer ? 'add trailer ' : 'add box ') + name;
     },
 
     addItem(s, op) {
@@ -245,6 +248,11 @@
         it.updated = op.at;
       }
       b.checked = op.at;
+      if (b.trailer) {
+        const missing = s.items.filter(i => i.box === b.id && i.min != null && num(i.qty) < num(i.min))
+          .map(i => (num(i.min) - num(i.qty)) + ' ' + i.name);
+        return 'trailer check ' + b.name + ': ' + (missing.length ? 'missing ' + missing.join(', ') : 'all tools on');
+      }
       return 'stocktake ' + b.name + (changes.length ? ': ' + changes.join(', ') : ': all counts right');
     },
 

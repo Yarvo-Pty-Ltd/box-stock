@@ -98,6 +98,29 @@ ring, so
 A 76 mm core, 300 mm across and 0.1 mm film is 661 m. Film that is loosely
 wound reads high, so treat the figure as approximate. Low at is in metres.
 
+## Read out
+
+For a spoken QA check with two people. Read out on the All boxes page lists
+every box's items, box by box, with what to say for each: `7 kg`, `about
+341 m`, `1 sealed, open 20%`. Read out on a box page lists that box only.
+One person reads each line aloud, the other checks it against the box, and
+a tap ticks the line once it matches. Ticks stay on that phone and change
+nothing; fix a wrong count on the box page.
+
+## Trailer
+
+Add a box or trailer > Add trailer makes a trailer. Its items are the tools
+on its side that go to site, each with how many should be on it (the field
+that is Low at on a box). Check trailer swaps the steppers for number
+fields: count the tools, Save check, and the page names anything missing,
+e.g. "Missing: 1 Shovels." The commit says the same, and All boxes lists
+missing tools under Missing from the trailer, apart from Running low. A
+tool shows missing at one fewer than it should have; a box item shows low
+at its number.
+
+The trailer art is `art/trailer-art.png`, a Codex render, cut with
+`python tools/icons.py art art/trailer-art.png`.
+
 ## Box labels
 
 Each box page ends with a 90 x 50 mm label: the box art, the box name, the

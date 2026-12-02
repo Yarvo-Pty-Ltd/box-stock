@@ -131,6 +131,19 @@ input:focus { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
 .lowlist { list-style: none; margin: 0; padding: 0; }
+/* Read out: big rows, the whole row is the tick target. */
+.readbox h2 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.readn { letter-spacing: 0; text-transform: none; font-weight: 400; color: var(--ink-soft); white-space: nowrap; }
+.readlist { list-style: none; margin: 0; padding: 0; }
+.readlist li + li { border-top: 1px solid var(--line); }
+.readrow { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 14px 0; cursor: pointer; }
+.readrow:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.readname { font: 400 20px/1.25 var(--font-display); color: var(--ink); overflow-wrap: anywhere; }
+.readqty { max-width: 30vw; text-align: right; font: 400 24px/1.1 var(--font-display); color: var(--ink); font-variant-numeric: lining-nums tabular-nums; }
+a.btn { text-decoration: none; }
+.tick { width: 26px; height: 26px; box-sizing: border-box; border: 1.5px solid var(--line-hard); display: grid; place-items: center; color: #fff; font: 600 16px/1 var(--font-ui); }
+.readrow.on .tick { background: var(--teal); border-color: var(--teal); }
+.readrow.on .readname, .readrow.on .readqty { color: var(--ink-soft); }
 .lowlist li + li { border-top: 1px solid var(--line); }
 .lowlist a { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; text-decoration: none; color: inherit; padding: 12px 0; }
 .lowlist .what { min-width: 0; overflow-wrap: anywhere; font: 400 18px/1.25 var(--font-display); }
@@ -215,7 +228,7 @@ const syncEl = document.getElementById('sync');
 const statusEl = document.getElementById('status');
 const S = {
   boxes: new Map(), items: new Map(), kits: new Map(), cats: new Map(), loaded: false, lastWrite: 0,
-  kitView: null, counting: false, lastTake: null, rollSetup: null,
+  kitView: null, counting: false, lastTake: null, rollSetup: null, readout: null, ticks: new Set(),
   offline: false, badKey: false, editing: false, armed: null, view: null,
 };
 let KEY = null;
@@ -254,7 +267,9 @@ const shownQty = id => Math.max(0, num(S.items.get(id)?.qty) + queued(id));
 // A liquid's stock is its sealed bottles plus the open ones' levels in tenths.
 const shownTotal = (id, it) => (it.liquid ? Math.round((shownQty(id) + (it.open || []).reduce((t, b) => t + num(b.level), 0) / 10) * 10) / 10 : shownQty(id));
 // An item marked noRefill is not restocked when it runs out, so it is never low.
-const isLow = (id, it) => hasMin(it) && !it.noRefill && shownTotal(id, it) <= num(it.min);
+// On a trailer, min is how many should be there, so one fewer is missing.
+const onTrailer = it => !!S.boxes.get(it.box)?.trailer;
+const isLow = (id, it) => hasMin(it) && !it.noRefill && (onTrailer(it) ? shownTotal(id, it) < num(it.min) : shownTotal(id, it) <= num(it.min));
 const byName = (a, b) => String(a[1].name || '').localeCompare(String(b[1].name || ''), undefined, { numeric: true, sensitivity: 'base' });
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 const tagUrl = id => location.origin + location.pathname + '#box=' + encodeURIComponent(id) + '&k=' + encodeURIComponent(KEY);
@@ -432,14 +447,14 @@ setInterval(poll, 20000);
 
 // ---------- actions ----------
 
-async function addBox(input) {
+async function addBox(input, trailer = false) {
   const name = input.value.trim();
   if (!name) return;
   const before = new Set(S.boxes.keys());
-  if (await act({ op: 'addBox', name }, 'Box not added')) {
+  if (await act({ op: 'addBox', name, trailer }, trailer ? 'Trailer not added' : 'Box not added')) {
     const id = [...S.boxes.keys()].find(k => !before.has(k));
     if (id) location.hash = 'box=' + encodeURIComponent(id);
-    say('Added ' + name + '. Write its tag link from the bottom of its page.');
+    say('Added ' + name + '. ' + (trailer ? 'Tap Edit items to list its tools.' : 'Write its tag link from the bottom of its page.'));
   }
 }
 
@@ -658,7 +673,8 @@ function fillCatlist() {
 // ---------- box art and labels ----------
 
 const ART = 'assets/box-art.png';
-const artImg = () => h('img', { class: 'art', src: ART, alt: '', width: '600', height: '600' });
+const TRAILER_ART = 'assets/trailer-art.png';
+const artImg = (src = ART) => h('img', { class: 'art', src, alt: '', width: '600', height: '600' });
 
 function loadImage(src) {
   return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
@@ -798,7 +814,9 @@ async function saveCount(boxId) {
   if (await act({ op: 'stocktake', box: boxId, counts }, 'Count not saved')) {
     S.counting = false;
     render();
-    say('Count saved.');
+    if (!S.boxes.get(boxId)?.trailer) { say('Count saved.'); return; }
+    const missing = itemsIn(boxId).filter(([iid, it]) => isLow(iid, it)).map(([iid, it]) => (num(it.min) - shownQty(iid)) + ' ' + it.name);
+    say(missing.length ? 'Missing: ' + missing.join(', ') + '.' : 'All tools on the trailer.', 12000);
   }
 }
 
@@ -839,9 +857,20 @@ function notice(title, strong, body, art = false) {
 
 function listView() {
   const boxes = sortedBoxes();
-  const out = [header('Boxes', boxes.length ? plural(boxes.length, 'box', 'boxes') + ', ' + plural(S.items.size, 'item', 'items') : 'No boxes listed yet.')];
+  const out = [header('Boxes', boxes.length ? plural(boxes.length, 'box', 'boxes') + ', ' + plural(S.items.size, 'item', 'items') : 'No boxes listed yet.',
+    S.items.size ? h('a', { class: 'btn', href: '#readout', text: 'Read out' }) : null)];
 
-  const low = [...S.items].filter(([id, it]) => S.boxes.has(it.box) && isLow(id, it)).sort(byName);
+  const flagged = [...S.items].filter(([id, it]) => S.boxes.has(it.box) && isLow(id, it)).sort(byName);
+  const missing = flagged.filter(([, it]) => onTrailer(it));
+  const low = flagged.filter(([, it]) => !onTrailer(it));
+  if (missing.length) {
+    out.push(h('section', { class: 'panel' },
+      h('h2', { text: 'Missing from the trailer' }),
+      h('ul', { class: 'lowlist' }, missing.map(([id, it]) => h('li', null,
+        h('a', { href: '#box=' + encodeURIComponent(it.box) },
+          h('span', { class: 'what' }, it.name, h('small', { text: S.boxes.get(it.box).name })),
+          h('span', { class: 'n', text: shownQty(id) + ' of ' + num(it.min) })))))));
+  }
   if (low.length) {
     out.push(h('section', { class: 'panel' },
       h('h2', { text: 'Running low' }),
@@ -871,7 +900,8 @@ function listView() {
       const lowN = its.filter(([iid, it]) => isLow(iid, it)).length;
       return h('li', null, h('a', { class: 'boxlink', href: '#box=' + encodeURIComponent(id) },
         h('div', null, h('div', { class: 'name', text: b.name }),
-          h('div', { class: 'item-sub' }, plural(its.length, 'item', 'items') + (b.checked ? ' · checked ' + ago(b.checked) : ''), lowN ? h('span', { class: 'chip', text: lowN + ' low' }) : null,
+          h('div', { class: 'item-sub' }, (b.trailer ? 'trailer · ' + plural(its.length, 'tool', 'tools') : plural(its.length, 'item', 'items')) + (b.checked ? ' · checked ' + ago(b.checked) : ''),
+            lowN ? h('span', { class: 'chip', text: lowN + (b.trailer ? ' missing' : ' low') }) : null,
             its.length ? h('span', { class: 'minis' }, boxCats(id).slice(0, 6).map(k => catIcon(k))) : null)),
         h('span', { class: 'chev', 'aria-hidden': 'true', text: '›' })));
     })));
@@ -887,11 +917,13 @@ function listView() {
       h('ul', { class: 'todo-list' }, todo.map(c => h('li', null, catIcon(c.id), c.name)))));
   }
 
-  out.push(h('form', { class: 'panel', onsubmit: e => { e.preventDefault(); addBox(e.target.elements.boxName); } },
-    h('h2', { text: 'Add a box' }),
+  out.push(h('form', { class: 'panel', onsubmit: e => { e.preventDefault(); addBox(e.target.elements.boxName, e.submitter?.value === 'trailer'); } },
+    h('h2', { text: 'Add a box or trailer' }),
     h('div', { class: 'row' },
-      h('input', { id: 'boxName', name: 'boxName', type: 'text', placeholder: 'e.g. Renegade 1 Plumbing', autocomplete: 'off', style: 'flex:1 1 200px', 'aria-label': 'Box name' }),
-      h('button', { class: 'btn primary', type: 'submit', text: 'Add box' }))));
+      h('input', { id: 'boxName', name: 'boxName', type: 'text', placeholder: 'e.g. Renegade 1 Plumbing', autocomplete: 'off', style: 'flex:1 1 200px', 'aria-label': 'Box or trailer name' }),
+      h('button', { class: 'btn primary', type: 'submit', value: 'box', text: 'Add box' }),
+      h('button', { class: 'btn', type: 'submit', value: 'trailer', text: 'Add trailer' })),
+    h('p', { text: 'A trailer lists the tools on its side that go to site, with how many should be there. Check trailer counts them and names anything missing.' })));
   out.push(h('div', { class: 'foot' }, h('a', { href: 'https://github.com/' + REPO + '/commits/main/' + FILE, target: '_blank', rel: 'noopener', text: 'Change history' }), ' (needs access to the ' + REPO + ' repo)'));
   return out;
 }
@@ -903,17 +935,23 @@ function boxView(id) {
   const its = itemsIn(id);
   const editBtn = h('button', { class: 'btn', type: 'button', text: S.editing ? 'Done' : 'Edit items',
     onclick: () => { S.editing = !S.editing; S.counting = false; S.armed = null; render(); } });
-  const countBtn = its.length && !S.editing && !S.counting ? h('button', { class: 'btn', type: 'button', text: 'Count box', onclick: () => startCount(id) }) : null;
-  const out = [back, header(box.name, boxMeta(id), S.counting ? null : h('div', { class: 'row' }, countBtn, editBtn), 'Box')];
+  const trailer = !!box.trailer;
+  const countBtn = its.length && !S.editing && !S.counting ? h('button', { class: 'btn', type: 'button', text: trailer ? 'Check trailer' : 'Count box', onclick: () => startCount(id) }) : null;
+  const readBtn = its.length && !S.editing && !S.counting ? h('a', { class: 'btn', href: '#readout=' + encodeURIComponent(id), text: 'Read out' }) : null;
+  const out = [back, header(box.name, boxMeta(id), S.counting ? null : h('div', { class: 'row' }, countBtn, readBtn, editBtn), trailer ? 'Trailer' : 'Box')];
 
   if (S.counting) {
-    out.push(h('div', { class: 'banner', text: 'Count what is in the box and type each number. Saving sets every count and marks the box checked today.' }));
+    out.push(h('div', { class: 'banner', text: trailer
+      ? 'Count the tools on the trailer and type each number. Saving names anything missing and marks the trailer checked today.'
+      : 'Count what is in the box and type each number. Saving sets every count and marks the box checked today.' }));
     out.push(h('ul', { class: 'list' }, its.map(([iid, it]) => h('li', { class: 'count-row' },
       pic(iid, it),
-      h('div', { class: 'item-main' }, h('div', { class: 'item-name', text: it.name }), h('div', { class: 'item-sub', text: 'was ' + shownQty(iid) + (it.liquid ? ' sealed, open bottles not counted here' : it.roll ? ' m' : it.unit ? ' ' + it.unit : '') })),
+      h('div', { class: 'item-main' }, h('div', { class: 'item-name', text: it.name }), h('div', { class: 'item-sub', text: trailer
+        ? (hasMin(it) ? 'should have ' + num(it.min) + ' · ' : '') + 'was ' + shownQty(iid)
+        : 'was ' + shownQty(iid) + (it.liquid ? ' sealed, open bottles not counted here' : it.roll ? ' m' : it.unit ? ' ' + it.unit : '') })),
       h('input', { id: 'count-' + iid, type: 'number', inputmode: 'numeric', min: '0', step: '1', value: String(shownQty(iid)), 'aria-label': 'Count of ' + it.name })))));
     out.push(h('div', { class: 'row' },
-      h('button', { class: 'btn primary', type: 'button', text: 'Save count', onclick: () => saveCount(id) }),
+      h('button', { class: 'btn primary', type: 'button', text: trailer ? 'Save check' : 'Save count', onclick: () => saveCount(id) }),
       h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { S.counting = false; render(); } })));
     return out;
   }
@@ -921,7 +959,9 @@ function boxView(id) {
   if (its.length) {
     out.push(h('ul', { class: 'list' }, its.map(([iid, it]) => S.editing ? editRow(iid, it) : itemRow(iid, it))));
   } else if (!S.editing) {
-    out.push(h('div', { class: 'panel empty' }, artImg(), h('strong', { text: 'Nothing in this box yet' }), 'Tap Edit items to list what lives in it.'));
+    out.push(trailer
+      ? h('div', { class: 'panel empty' }, artImg(TRAILER_ART), h('strong', { text: 'No tools on this trailer yet' }), 'Tap Edit items to list each tool and how many should go to site.')
+      : h('div', { class: 'panel empty' }, artImg(), h('strong', { text: 'Nothing in this box yet' }), 'Tap Edit items to list what lives in it.'));
   }
 
   if (S.editing) {
@@ -932,7 +972,7 @@ function boxView(id) {
         h('label', { class: 'full' }, 'Category', h('input', { id: 'itemCat', name: 'itemCat', type: 'text', list: 'catlist', placeholder: 'Plumbing, Electrical, Fixings…', autocomplete: 'off' })),
         h('label', null, 'Unit (optional)', h('input', { id: 'itemUnit', name: 'itemUnit', type: 'text', placeholder: 'each, bags, m', autocomplete: 'off' })),
         h('label', null, 'Count now', h('input', { id: 'itemQty', name: 'itemQty', type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: '0' })),
-        h('label', { class: 'full' }, 'Flag as low at or below (optional)', h('input', { id: 'itemMin', name: 'itemMin', type: 'number', inputmode: 'numeric', min: '0', step: '1' })),
+        h('label', { class: 'full' }, box.trailer ? 'How many should be on the trailer' : 'Flag as low at or below (optional)', h('input', { id: 'itemMin', name: 'itemMin', type: 'number', inputmode: 'numeric', min: '0', step: '1' })),
         h('button', { class: 'btn primary full', type: 'submit', text: 'Add item' }))));
     out.push(h('div', { class: 'panel' }, h('h2', { text: 'Box' }),
       its.length ? h('p', { text: 'Delete every item to delete this box.' })
@@ -949,6 +989,45 @@ function boxView(id) {
   return out;
 }
 
+// What to say for an item, in words someone can read aloud.
+function readText(id, it) {
+  const q = shownQty(id);
+  if (it.roll) return 'about ' + num(it.qty) + ' m';
+  if (it.liquid) { const o = it.open || []; return q + ' sealed' + (o.length ? ', open ' + o.map(b => num(b.level) * 10 + '%').join(' and ') : ''); }
+  if (onTrailer(it) && hasMin(it)) return q + ' of ' + num(it.min);
+  return q + (it.unit ? ' ' + it.unit : '');
+}
+
+// Read out: every box's items, box by box, for one person to read aloud and
+// another to check. Ticks live on this phone only and save nothing.
+function readoutView(only) {
+  const ids = only ? (S.boxes.has(only) ? [only] : []) : sortedBoxes().map(([id]) => id);
+  const all = ids.flatMap(b => itemsIn(b).map(([iid]) => iid));
+  const done = all.filter(i => S.ticks.has(i)).length;
+  const back = h('a', { class: 'back', href: only ? '#box=' + encodeURIComponent(only) : '#' }, only && S.boxes.has(only) ? '‹ ' + S.boxes.get(only).name : '‹ All boxes');
+  const out = [back, header('Read out', done + ' of ' + all.length + ' checked',
+    done ? h('button', { class: 'btn', type: 'button', text: 'Clear ticks', onclick: () => { S.ticks.clear(); render(); } }) : null, only ? 'One box' : 'Every box')];
+  if (!all.length) return [...out, h('div', { class: 'panel empty' }, h('strong', { text: 'Nothing to read out' }), 'Add items to a box first.')];
+  out.push(h('div', { class: 'banner', text: 'One person reads each line aloud. The other checks it against what is really there and says so; tap the line once it matches. A wrong count is fixed on the box page. Ticks stay on this phone and change nothing.' }));
+  for (const b of ids) {
+    const its = itemsIn(b);
+    if (!its.length) continue;
+    const n = its.filter(([iid]) => S.ticks.has(iid)).length;
+    out.push(h('section', { class: 'panel readbox' },
+      h('h2', null, S.boxes.get(b).name, h('span', { class: 'readn', text: n + ' of ' + its.length })),
+      h('ul', { class: 'readlist' }, its.map(([iid, it]) => {
+        const on = S.ticks.has(iid);
+        return h('li', null, h('button', { type: 'button', class: 'readrow' + (on ? ' on' : ''), 'aria-pressed': String(on),
+          onclick: () => { if (on) S.ticks.delete(iid); else S.ticks.add(iid); render(); } },
+          h('span', { class: 'tick', 'aria-hidden': 'true', text: on ? '✓' : '' }),
+          h('span', { class: 'readname', text: it.name }),
+          h('span', { class: 'readqty', text: readText(iid, it) })));
+      }))));
+  }
+  if (done === all.length) out.push(h('div', { class: 'panel empty' }, h('strong', { text: 'All ' + all.length + ' checked' }), 'Every line matched.'));
+  return out;
+}
+
 function boxMeta(id) {
   const its = itemsIn(id);
   const last = its.map(([, it]) => it.updated || '').sort().pop();
@@ -962,13 +1041,13 @@ function itemRow(id, it) {
   const open = it.liquid ? it.open || [] : [];
   if (it.roll) return rollRow(id, it, low);
   const sub = [it.liquid ? 'sealed' + (open.length ? ' · ' + open.length + ' open' : '') : it.unit || null,
-    hasMin(it) && !it.noRefill ? 'low at ' + num(it.min) : null].filter(Boolean).join(' · ');
+    hasMin(it) && !it.noRefill ? (onTrailer(it) ? 'should have ' : 'low at ') + num(it.min) : null].filter(Boolean).join(' · ');
   const gone = it.noRefill && q === 0 && !open.length;
   return h('li', { class: 'item' + (low ? ' low' : '') + (gone ? ' gone' : '') + (it.photo ? ' has-photo' : '') + (it.liquid ? ' liquid' : '') },
     pic(id, it),
     h('div', { class: 'item-main' },
       h('div', { class: 'item-name', text: it.name }),
-      h('div', { class: 'item-sub' }, low ? h('span', { class: 'chip', text: 'Low' }) : null,
+      h('div', { class: 'item-sub' }, low ? h('span', { class: 'chip', text: onTrailer(it) ? (num(it.min) - q) + ' missing' : 'Low' }) : null,
         it.noRefill ? h('span', { class: 'chip plain', text: gone ? 'Used up, no refill' : 'No refill' }) : null, sub || null)),
     h('div', { class: 'stepper' },
       h('button', { class: 'step minus', type: 'button', 'aria-label': 'Take one ' + it.name, disabled: q <= 0, onclick: () => bump(id, -1), text: '−' }),
@@ -1073,7 +1152,7 @@ function editRow(id, it) {
   return h('li', { class: 'edit-row' },
     h('input', { class: 'field', id: 'name-' + id, type: 'text', value: it.name, 'aria-label': 'Item name',
       onchange: e => { const v = e.target.value.trim(); if (v && v !== it.name) act({ op: 'editItem', id, name: v }, 'Name not saved'); } }),
-    h('label', null, 'Low at',
+    h('label', null, onTrailer(it) ? 'Should have' : 'Low at',
       h('input', { id: 'min-' + id, type: 'number', inputmode: 'numeric', min: '0', step: '1', value: hasMin(it) ? String(num(it.min)) : '',
         onchange: e => { const r = e.target.value.trim(); act({ op: 'editItem', id, min: r === '' ? '' : Math.max(0, Math.floor(num(r))) }, 'Low level not saved'); } }),
       h('span', { text: 'count ' + shownQty(id) })),
@@ -1228,7 +1307,7 @@ function render() {
   else if (!KEY) kids = [...notice('Box Stock', 'Tap a box tag', 'Hold your phone to the NFC tag on a Renegade box to open its stock.', true), codeForm()];
   else if (S.badKey) kids = [...notice('Box Stock', 'This tag code no longer works', 'It may have expired or been replaced. Tap a box tag with the new link, or ask Ethan for one.'), codeForm()];
   else if (!S.loaded) kids = [header(S.view ? 'Box' : 'Box Stock', S.offline ? 'Can’t reach the stock list yet. It keeps trying.' : 'Loading…')];
-  else kids = S.kitView ? kitView(S.kitView) : S.view ? boxView(S.view) : listView();
+  else kids = S.readout !== null ? readoutView(S.readout) : S.kitView ? kitView(S.kitView) : S.view ? boxView(S.view) : listView();
   app.replaceChildren(...kids);
   fillCatlist();
 
@@ -1249,7 +1328,7 @@ function render() {
 let shape = '';
 function shapeKey() {
   return JSON.stringify([S.view, S.kitView, S.editing, S.counting, S.armed, S.badKey, S.loaded, S.offline && !S.loaded, S.lastTake,
-    [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked]),
+    [...S.boxes].map(([id, b]) => [id, b.name, b.order, b.checked, !!b.trailer]), S.readout,
     [...S.items].map(([id, it]) => [id, it.box, it.name, it.unit, it.min, it.photo, it.cat, !!it.noRefill, !!it.liquid, it.liquid ? it.open : null, it.roll || null]),
     S.rollSetup,
     [...S.kits].map(([id, k]) => [id, k.name, k.lines]),
@@ -1284,6 +1363,7 @@ function route() {
   }
   S.view = p.get('box');
   S.kitView = p.get('kit');
+  S.readout = p.has('readout') ? p.get('readout') : null;
   S.editing = false;
   S.counting = false;
   S.armed = null;
