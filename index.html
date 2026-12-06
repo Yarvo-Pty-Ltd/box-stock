@@ -259,6 +259,15 @@ const S = {
 };
 let KEY = null;
 try { KEY = localStorage.getItem(KKEY); } catch {}
+// Codes GitHub has refused on this phone. A home screen icon or tag link that
+// still carries one must not replace a working code typed in since.
+const DKEY = 'box-stock-dead';
+let dead = [];
+try { dead = JSON.parse(localStorage.getItem(DKEY) || '[]'); } catch {}
+function markDead(k, isDead) {
+  dead = dead.filter(d => d !== k);
+  if (isDead) dead = [k, ...dead].slice(0, 5);
+  try { localStorage.setItem(DKEY, JSON.stringify(dead)); } catch {}
 }
 
 // Taps not yet saved to the repo. Kept in localStorage so a locked phone or
@@ -382,7 +391,7 @@ function applyState(state) {
 
 function fail(e, what) {
   // A wrong but real GitHub token gets 404 on the private repo, not 401, so it is a bad code too.
-  if (e.badKey || e.notFound) { S.badKey = true; render(); return; }
+  if (e.badKey || e.notFound) { S.badKey = true; if (KEY) markDead(KEY, true); render(); return; }
   if (e.offline) { S.offline = true; paintSync(); return; }
   say(what + ': ' + e.message, 9000);
 }
@@ -442,6 +451,7 @@ async function poll() {
   if (!REPO || !KEY || S.badKey || draining || acting || queue.length || document.visibilityState === 'hidden' || Date.now() - S.lastWrite < 8000) return;
   try {
     const { state } = await io.read();
+    if (dead.includes(KEY)) markDead(KEY, false);
     if (!draining && !acting && !queue.length) applyState(state);
   } catch (e) {
     fail(e, 'Could not load stock');
@@ -1503,7 +1513,12 @@ function refresh() {
 // address it is added from is the only way the key reaches it.
 function route() {
   const p = new URLSearchParams(location.hash.slice(1));
-  const k = p.get('k');
+  let k = p.get('k');
+  if (k && k !== KEY && KEY && dead.includes(k) && !dead.includes(KEY)) {
+    k = KEY;
+    p.set('k', KEY);
+    history.replaceState(null, '', location.pathname + location.search + '#' + p);
+  }
   if (k && k !== KEY) {
     KEY = k;
     S.badKey = false;
