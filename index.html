@@ -448,6 +448,7 @@ function bump(id, d) {
 // GitHub can serve the old file for a few seconds after a save, so polling
 // waits 8 s after this phone's own write rather than flick a count back.
 async function poll() {
+  sendTakeFiles();
   if (!REPO || !KEY || S.badKey || draining || acting || queue.length || document.visibilityState === 'hidden' || Date.now() - S.lastWrite < 8000) return;
   try {
     const { state } = await io.read();
@@ -862,7 +863,12 @@ async function saveCount(boxId) {
       msg = missing.length ? 'Missing: ' + missing.join(', ') + '.' : 'All boxes and tools on the trailer.';
       ms = 12000;
     }
-    if (S.take) { S.take.saved++; msg = [msg, nextTake()].filter(Boolean).join(' '); } else render();
+    if (S.take) {
+      const bname = S.boxes.get(boxId)?.name || boxId;
+      for (const [iid, it] of itemsIn(boxId)) if (iid in counts) S.take.rows.push([bname, it.name, counts[iid], it.roll ? 'm' : it.unit || '']);
+      S.take.saved++;
+      msg = [msg, nextTake()].filter(Boolean).join(' ');
+    } else render();
     say(msg, ms);
   }
 }
@@ -874,13 +880,53 @@ function nudgeCount(id, d) {
   el.value = String(Math.max(0, (Number.isFinite(n) ? n : 0) + d));
 }
 
+// Each stocktake is also kept as its own CSV in stocktakes/ so two can be
+// compared in Excel. Files wait in localStorage until GitHub has them.
+const TKEY = 'box-stock-takefiles';
+let takeFiles = [];
+try { takeFiles = JSON.parse(localStorage.getItem(TKEY) || '[]'); } catch {}
+const saveTakeFiles = () => { try { localStorage.setItem(TKEY, JSON.stringify(takeFiles)); } catch {} };
+const csvCell = v => /[",\r\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+
+function keepTake(t) {
+  if (!t.rows.length) return '';
+  const d = new Date(), p2 = n => String(n).padStart(2, '0');
+  const name = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes());
+  // The BOM makes Excel read the file as UTF-8, so 45° and similar survive.
+  const csv = '\uFEFF' + [['box', 'item', 'count', 'unit'], ...t.rows].map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  takeFiles.push({ name, csv, boxes: t.saved });
+  saveTakeFiles();
+  sendTakeFiles();
+  return ' Saved as stocktakes/' + name + '.csv.';
+}
+
+let sendingTakes = false;
+async function sendTakeFiles() {
+  if (sendingTakes || !takeFiles.length || !canEdit()) return;
+  sendingTakes = true;
+  try {
+    while (takeFiles.length) {
+      const f = takeFiles[0];
+      try {
+        await gh('PUT', { message: 'stocktake ' + f.name + ': ' + plural(f.boxes, 'box', 'boxes'), content: b64encode(f.csv) }, 'stocktakes/' + f.name + '.csv');
+      } catch (e) {
+        // Two stocktakes in one minute share a name; the later one gets the seconds added.
+        if (e.conflict) { f.name += String(new Date().getSeconds()).padStart(2, '0'); saveTakeFiles(); continue; }
+        return;
+      }
+      takeFiles.shift();
+      saveTakeFiles();
+    }
+  } finally { sendingTakes = false; }
+}
+
 // Stocktake mode walks every box that has items, in list order, through the
 // count screen. Leaving the walked box by any other link ends it (see route).
 function startTake() {
   if (queue.length) { drain(); say('Saving the last taps first. Tap Stocktake again in a moment.'); return; }
   const ids = sortedBoxes().filter(([id]) => itemsIn(id).length).map(([id]) => id);
   if (!ids.length) return;
-  S.take = { ids, i: 0, saved: 0 };
+  S.take = { ids, i: 0, saved: 0, rows: [] };
   location.hash = 'box=' + encodeURIComponent(ids[0]);
 }
 
@@ -892,10 +938,11 @@ function nextTake() {
   if (t.i < t.ids.length) { location.hash = 'box=' + encodeURIComponent(t.ids[t.i]); return ''; }
   S.take = null;
   location.hash = '';
-  return 'Stocktake done: ' + plural(t.saved, 'box', 'boxes') + ' counted, ' + (t.ids.length - t.saved) + ' skipped.';
+  return 'Stocktake done: ' + plural(t.saved, 'box', 'boxes') + ' counted, ' + (t.ids.length - t.saved) + ' skipped.' + keepTake(t);
 }
 
 function stopTake() {
+  if (S.take) { const note = keepTake(S.take); if (note) say('Stocktake stopped.' + note, 9000); }
   S.take = null;
   S.counting = false;
   render();

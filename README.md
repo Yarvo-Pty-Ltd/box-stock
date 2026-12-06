@@ -21,7 +21,20 @@ shows as short. Put it back, shown straight after, undoes exactly that take.
 
 Count box on a box page swaps the steppers for number fields. Type what is
 really there and Save count: every count is set and the box shows "checked"
-with the date. Taps still waiting to save go out first.
+with the date. Taps still waiting to save go out first. The − and + beside
+each field change the typed number only.
+
+## Stocktake
+
+Stocktake on All boxes walks every box with items through the count screen,
+in list order: Save, next box, Skip, or Stop. Leaving the box by any other
+link ends the walk.
+
+Each walk that saves at least one box is also written to `box-stock-data` as
+`stocktakes/YYYY-MM-DD-HHMM.csv` (phone's local time), columns `box, item,
+count, unit`, one row per item in each counted box. Open two in Excel to
+compare. A skipped box has no rows. The phone keeps the file until GitHub
+has it, so a stocktake done without signal is sent later.
 
 ## Item photos
 
