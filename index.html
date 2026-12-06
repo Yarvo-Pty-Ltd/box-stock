@@ -257,7 +257,7 @@ const S = {
   kitView: null, counting: false, take: null, lastTake: null, rollSetup: null, readout: null, read: null,
   offline: false, badKey: false, editing: false, armed: null, view: null,
 };
-let KEY = null;
+let KEY = null, keyFrom = 'saved on this phone';
 try { KEY = localStorage.getItem(KKEY); } catch {}
 // Codes GitHub has refused on this phone. A home screen icon or tag link that
 // still carries one must not replace a working code typed in since.
@@ -391,7 +391,7 @@ function applyState(state) {
 
 function fail(e, what) {
   // A wrong but real GitHub token gets 404 on the private repo, not 401, so it is a bad code too.
-  if (e.badKey || e.notFound) { S.badKey = true; if (KEY) markDead(KEY, true); render(); return; }
+  if (e.badKey || e.notFound) { S.badKey = true; S.badWhy = e.notFound ? 404 : 401; if (KEY) markDead(KEY, true); render(); return; }
   if (e.offline) { S.offline = true; paintSync(); return; }
   say(what + ': ' + e.message, 9000);
 }
@@ -919,11 +919,12 @@ function header(title, sub, extra, eyebrow = 'Stock') {
     extra || null);
 }
 
+let typedKey = null;
 function codeForm() {
   return h('form', { class: 'panel', onsubmit: e => {
     e.preventDefault();
     const v = e.target.elements.codeIn.value.trim();
-    if (v) location.hash = 'k=' + encodeURIComponent(v);
+    if (v) { typedKey = v; location.hash = 'k=' + encodeURIComponent(v); }
   } },
     h('h2', { text: 'No tag yet?' }),
     h('p', { text: 'Paste the stock code (the GitHub token) to set up boxes.' }),
@@ -1468,7 +1469,8 @@ function render() {
   let kids;
   if (!REPO) kids = notice('Box Stock', 'Not connected yet', 'config.js names no stock repo. Set STOCK_REPO to the private repo that holds stock.json.');
   else if (!KEY) kids = [...notice('Box Stock', 'Tap a box tag', 'Hold your phone to the NFC tag on a Renegade box to open its stock.', true), codeForm()];
-  else if (S.badKey) kids = [...notice('Box Stock', 'This tag code no longer works', 'It may have expired or been replaced. Tap a box tag with the new link, or ask Ethan for one.'), codeForm()];
+  else if (S.badKey) kids = [...notice('Box Stock', 'This tag code no longer works', 'It may have expired or been replaced. Tap a box tag with the new link, or ask Ethan for one.'),
+    h('p', { class: 'meta', id: 'badWhy', text: 'Code ending ' + KEY.slice(-4) + ', ' + keyFrom + '. GitHub answered ' + S.badWhy + '.' }), codeForm()];
   else if (!S.loaded) kids = [header(S.view ? 'Box' : 'Box Stock', S.offline ? 'Can’t reach the stock list yet. It keeps trying.' : 'Loading…')];
   else kids = S.readout !== null ? readoutView(S.readout) : S.kitView ? kitView(S.kitView) : S.view ? boxView(S.view) : listView();
   app.replaceChildren(...kids);
@@ -1521,6 +1523,7 @@ function route() {
   }
   if (k && k !== KEY) {
     KEY = k;
+    keyFrom = k === typedKey ? 'typed in' : 'the link this page was opened from';
     S.badKey = false;
     try { localStorage.setItem(KKEY, k); } catch {}
     if (!S.loaded) setTimeout(poll);
