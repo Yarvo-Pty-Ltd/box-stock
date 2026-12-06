@@ -247,7 +247,7 @@ const syncEl = document.getElementById('sync');
 const statusEl = document.getElementById('status');
 const S = {
   boxes: new Map(), items: new Map(), kits: new Map(), cats: new Map(), loaded: false, lastWrite: 0,
-  kitView: null, counting: false, lastTake: null, rollSetup: null, readout: null, read: null,
+  kitView: null, counting: false, take: null, lastTake: null, rollSetup: null, readout: null, read: null,
   offline: false, badKey: false, editing: false, armed: null, view: null,
 };
 let KEY = null;
@@ -837,12 +837,43 @@ async function saveCount(boxId) {
   }
   if (await act({ op: 'stocktake', box: boxId, counts }, 'Count not saved')) {
     S.counting = false;
-    render();
-    if (!S.boxes.get(boxId)?.trailer) { say('Count saved.'); return; }
-    const missing = boxesOff().map(([, b]) => b.name)
-      .concat(itemsIn(boxId).filter(([iid, it]) => isLow(iid, it)).map(([iid, it]) => (num(it.min) - shownQty(iid)) + ' ' + it.name));
-    say(missing.length ? 'Missing: ' + missing.join(', ') + '.' : 'All boxes and tools on the trailer.', 12000);
+    let msg = 'Count saved.', ms = 9000;
+    if (S.boxes.get(boxId)?.trailer) {
+      const missing = boxesOff().map(([, b]) => b.name)
+        .concat(itemsIn(boxId).filter(([iid, it]) => isLow(iid, it)).map(([iid, it]) => (num(it.min) - shownQty(iid)) + ' ' + it.name));
+      msg = missing.length ? 'Missing: ' + missing.join(', ') + '.' : 'All boxes and tools on the trailer.';
+      ms = 12000;
+    }
+    if (S.take) { S.take.saved++; msg = [msg, nextTake()].filter(Boolean).join(' '); } else render();
+    say(msg, ms);
   }
+}
+
+// Stocktake mode walks every box that has items, in list order, through the
+// count screen. Leaving the walked box by any other link ends it (see route).
+function startTake() {
+  if (queue.length) { drain(); say('Saving the last taps first. Tap Stocktake again in a moment.'); return; }
+  const ids = sortedBoxes().filter(([id]) => itemsIn(id).length).map(([id]) => id);
+  if (!ids.length) return;
+  S.take = { ids, i: 0, saved: 0 };
+  location.hash = 'box=' + encodeURIComponent(ids[0]);
+}
+
+// Opens the next box with items; after the last, returns to All boxes and
+// returns the summary for the caller to show.
+function nextTake() {
+  const t = S.take;
+  do t.i++; while (t.i < t.ids.length && !itemsIn(t.ids[t.i]).length);
+  if (t.i < t.ids.length) { location.hash = 'box=' + encodeURIComponent(t.ids[t.i]); return ''; }
+  S.take = null;
+  location.hash = '';
+  return 'Stocktake done: ' + plural(t.saved, 'box', 'boxes') + ' counted, ' + (t.ids.length - t.saved) + ' skipped.';
+}
+
+function stopTake() {
+  S.take = null;
+  S.counting = false;
+  render();
 }
 
 async function copy(text, btn) {
@@ -883,26 +914,12 @@ function notice(title, strong, body, art = false) {
 function listView() {
   const boxes = sortedBoxes();
   const out = [header('Boxes', boxes.length ? plural(boxes.length, 'box', 'boxes') + ', ' + plural(S.items.size, 'item', 'items') : 'No boxes listed yet.',
-    S.items.size ? h('a', { class: 'btn', href: '#readout', text: 'Read out' }) : null)];
+    S.items.size ? h('div', { class: 'row' },
+      h('button', { class: 'btn', type: 'button', text: 'Stocktake', onclick: startTake }),
+      h('a', { class: 'btn', href: '#readout', text: 'Read out' })) : null)];
 
-  const flagged = [...S.items].filter(([id, it]) => S.boxes.has(it.box) && isLow(id, it)).sort(byName);
-  const missing = flagged.filter(([, it]) => onTrailer(it));
-  const low = flagged.filter(([, it]) => !onTrailer(it));
-  const off = boxesOff();
-  if (missing.length || off.length) {
-    const trailerId = sortedBoxes().find(([, b]) => b.trailer)[0];
-    out.push(h('section', { class: 'panel' },
-      h('h2', { text: 'Missing from the trailer' }),
-      h('ul', { class: 'lowlist' },
-        off.map(([bid, b]) => h('li', null,
-          h('a', { href: '#box=' + encodeURIComponent(trailerId) },
-            h('span', { class: 'what' }, b.name, h('small', { text: 'Box' })),
-            h('span', { class: 'n', text: 'Off' })))),
-        missing.map(([id, it]) => h('li', null,
-          h('a', { href: '#box=' + encodeURIComponent(it.box) },
-            h('span', { class: 'what' }, it.name, h('small', { text: S.boxes.get(it.box).name })),
-            h('span', { class: 'n', text: shownQty(id) + ' of ' + num(it.min) })))))));
-  }
+  // Trailer tools short of their number show on the trailer's own row and page, not here.
+  const low = [...S.items].filter(([id, it]) => S.boxes.has(it.box) && !onTrailer(it) && isLow(id, it)).sort(byName);
   if (low.length) {
     out.push(h('section', { class: 'panel' },
       h('h2', { text: 'Running low' }),
@@ -970,7 +987,9 @@ function boxView(id) {
   const trailer = !!box.trailer;
   const countBtn = its.length && !S.editing && !S.counting ? h('button', { class: 'btn', type: 'button', text: trailer ? 'Check trailer' : 'Count box', onclick: () => startCount(id) }) : null;
   const readBtn = its.length && !S.editing && !S.counting ? h('a', { class: 'btn', href: '#readout=' + encodeURIComponent(id), text: 'Read out' }) : null;
-  const out = [back, header(box.name, boxMeta(id), S.counting ? null : h('div', { class: 'row' }, countBtn, readBtn, editBtn), trailer ? 'Trailer' : 'Box')];
+  const take = S.take;
+  const out = [back, header(box.name, boxMeta(id), S.counting ? null : h('div', { class: 'row' }, countBtn, readBtn, editBtn),
+    take ? 'Stocktake · box ' + (take.i + 1) + ' of ' + take.ids.length : trailer ? 'Trailer' : 'Box')];
 
   if (S.counting) {
     out.push(h('div', { class: 'banner', text: trailer
@@ -982,9 +1001,13 @@ function boxView(id) {
         ? (hasMin(it) ? 'should have ' + num(it.min) + ' · ' : '') + 'was ' + shownQty(iid)
         : 'was ' + shownQty(iid) + (it.liquid ? ' sealed, open bottles not counted here' : it.roll ? ' m' : it.unit ? ' ' + it.unit : '') })),
       h('input', { id: 'count-' + iid, type: 'number', inputmode: 'numeric', min: '0', step: '1', value: String(shownQty(iid)), 'aria-label': 'Count of ' + it.name })))));
-    out.push(h('div', { class: 'row' },
+    const last = take && take.i === take.ids.length - 1;
+    out.push(h('div', { class: 'row' }, take ? [
+      h('button', { class: 'btn primary', type: 'button', text: last ? 'Save, finish' : 'Save, next box', onclick: () => saveCount(id) }),
+      h('button', { class: 'btn', type: 'button', text: 'Skip', onclick: () => { const done = nextTake(); if (done) say(done, 9000); } }),
+      h('button', { class: 'btn', type: 'button', text: 'Stop', onclick: stopTake })] : [
       h('button', { class: 'btn primary', type: 'button', text: trailer ? 'Save check' : 'Save count', onclick: () => saveCount(id) }),
-      h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { S.counting = false; render(); } })));
+      h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { S.counting = false; render(); } })]));
     return out;
   }
 
@@ -1477,7 +1500,9 @@ function route() {
   S.kitView = p.get('kit');
   S.readout = p.has('readout') ? p.get('readout') : null;
   S.editing = false;
-  S.counting = false;
+  // A stocktake walk stays alive only while the box it is on is open.
+  if (S.take && S.take.ids[S.take.i] !== S.view) S.take = null;
+  S.counting = !!S.take;
   S.armed = null;
   lightbox.hidden = true;
   render();
