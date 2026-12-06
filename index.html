@@ -373,7 +373,8 @@ function applyState(state) {
 }
 
 function fail(e, what) {
-  if (e.badKey) { S.badKey = true; render(); return; }
+  // A wrong but real GitHub token gets 404 on the private repo, not 401, so it is a bad code too.
+  if (e.badKey || e.notFound) { S.badKey = true; render(); return; }
   if (e.offline) { S.offline = true; paintSync(); return; }
   say(what + ': ' + e.message, 9000);
 }
